@@ -19,6 +19,37 @@ error = "undef"
 input = "sum({1,2,3},0,2)"
 error = "Domain error"
 
+# Measured in the same session: a row number out of range and a start past the
+# matrix are the *same* class of refusal, both for `rowAdd` and for `mRow`.
+[[case]]
+input = "sum({1,2,3},5)"
+error = "Domain error"
+
+# Measured: unlike subMat, a list slice does **not** swap its bounds.
+[[case]]
+input = "sum({1,2,3},2,1)"
+error = "Domain error"
+
+[[case]]
+input = "subMat([1,2;3,4],0)"
+error = "Domain error"
+
+[[case]]
+input = "subMat([1,2;3,4],5)"
+error = "Domain error"
+
+[[case]]
+input = "mRow(2,[1,2;3,4],0)"
+error = "Domain error"
+
+[[case]]
+input = "mRow(2,[1,2;3,4],3)"
+error = "Domain error"
+
+[[case]]
+input = "rowAdd([1,2;3,4],1,3)"
+error = "Domain error"
+
 [[case]]
 input = "sqrt(-1)"
 error = "Non-real result"

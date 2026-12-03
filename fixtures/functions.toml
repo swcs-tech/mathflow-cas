@@ -505,6 +505,11 @@ expected = "[2, 3; 5, 6]"
 input = "subMat([1,2;3,4;5,6],2)"
 expected = "[3, 4; 5, 6]"
 
+# Measured: an end before its start is **swapped**, not refused.
+[[case]]
+input = "subMat([1,2;3,4],2,2,1,1)"
+expected = "[1, 2; 3, 4]"
+
 [[case]]
 input = "rowDim([1,2;3,4])"
 expected = "2"
@@ -532,6 +537,28 @@ expected = "5"
 [[case]]
 input = "product({1,2,3},2)"
 expected = "6"
+
+# Measured: `countIf`/`sumIf` filter by **equality**, not by TI's documented
+# comparison string -- every string form answers 0 on this device.
+[[case]]
+input = "countIf({1,2,3},2)"
+expected = "1"
+
+[[case]]
+input = "countIf({1,2,2},2)"
+expected = "2"
+
+[[case]]
+input = "sumIf({1,2,3},2)"
+expected = "2"
+
+[[case]]
+input = "sumIf({1,2,3},2,{10,20,30})"
+expected = "20"
+
+[[case]]
+input = "sumIf({1,2,2},9,{10,20,30})"
+expected = "0"
 
 # `seq(f, k, low, high, step)` and `lim(f, x, a, dir)` are measured too — `{1, 9, 25}`
 # and `1` — but they need the algebra system, so they are not fixtures here: this

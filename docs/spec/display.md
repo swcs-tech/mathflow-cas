@@ -241,6 +241,47 @@ One session, default settings. What it settled, all of it now implemented:
 | `seq(k^2,k,1,5,2)` | `{1, 9, 25}` | the fifth argument is the **step** |
 | `lim(sin(x)/x,x,0,-1)` | `1` | the entry line prints `lim(x→0⁻)`; the fourth argument is the side |
 
+The refusal edges, measured in the same session:
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `subMat([1,2;3,4],5)` | `"Error: Domain error"` | a **start** past the matrix is refused (an end past it is clamped) |
+| `subMat([1,2;3,4],0)` | `"Error: Domain error"` | indices start at one |
+| `subMat([1,2;3,4],2,2,1,1)` | `[1 2; 3 4]` | an **end before its start is swapped**, not refused |
+| `mRow(2,[1,2;3,4],0)` `(…]`,3)` | `"Error: Domain error"` | row 0 and a row past the matrix, the same class |
+| `rowAdd([1,2;3,4],1,3)` | `"Error: Domain error"` | so the row helpers share one refusal |
+| `sum({1,2,3},5)` | `"Error: Domain error"` | a start past the list, too |
+| `sum({1,2,3},2,1)` | `"Error: Domain error"` | unlike `subMat`, a **list slice does not swap** its bounds - the asymmetry is measured, not a slip |
+
+So a bad *index* is always `"Error: Domain error"` — never `undef`, and never a
+dialog in the result column (the modal appears while the entry line still has
+focus, and dismissing it with Enter leaves the quoted string behind).
+
+### `countIf` / `sumIf`: equality, not a criteria language
+
+The catalog writes `countIf(List, Criteria)`, which reads like TI's documented
+comparison string. It is not one on this device:
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `countIf({1,2,3},2)` | `1` | the second argument is a **value to match** |
+| `countIf({1,2,2},2)` | `2` | equality, counted |
+| `sumIf({1,2,3},2)` | `2` | the matching elements, summed |
+| `sumIf({1,2,3},2,{10,20,30})` | `20` | with a sum list, the matching **positions** |
+| `sumIf({1,2,2},9,{10,20,30})` | `0` | no match, no sum |
+| `countIf({1,2,3},">2")` | `0` | a string is never *equal* to a number |
+| `countIf({1,2,3},">=2")` `(…,"<=2")` `(…,">1 and <4")` | `0` | so every comparison string answers zero |
+| `countIf({1,2,3},<=2)` | syntax error | an unquoted comparison does not parse either |
+
+That measurement is what unblocked the implementation: no text type is needed,
+because there is no criteria dialect to support.
+
+**One recorded divergence:** the device *accepts* the string form and answers `0`;
+our lexer has no string literal at all, so `countIf({1,2,3},">2")` is
+`syntax error: unexpected '"'`. The number that matters (a string matches nothing)
+is the same, but the input is refused rather than answered. It becomes exact the day
+text values arrive.
+
 The one wording worth keeping: the device has **two** failure styles. A division by
 zero is a *value*, `undef`; an argument outside its domain is `"Error: Domain error"`.
 Our engine had only the first, so `EvalError::DomainError` is new and the index

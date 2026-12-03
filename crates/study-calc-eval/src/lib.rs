@@ -873,6 +873,16 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| cumulative_sum(&a[0]),
     },
     Function {
+        name: "countIf",
+        arity: Arity::Fixed(2),
+        eval: |a, _| count_if(a),
+    },
+    Function {
+        name: "sumIf",
+        arity: Arity::Range(2, 3),
+        eval: |a, _| sum_if(a),
+    },
+    Function {
         name: "mean",
         arity: Arity::Fixed(1),
         eval: |a, _| mean(&a[0]),
@@ -1903,12 +1913,17 @@ fn sub_matrix(args: &[Number]) -> Result<Number, EvalError> {
             Some(value) => Ok(index_from_one(value, "subMat")?.min(limit)),
         }
     };
-    let start_row = start(args.get(1), rows)?;
-    let start_column = start(args.get(2), columns)?;
-    let end_row = end(args.get(3), rows)?;
-    let end_column = end(args.get(4), columns)?;
-    if start_row > end_row || start_column > end_column {
-        return Err(EvalError::DomainError);
+    let mut start_row = start(args.get(1), rows)?;
+    let mut start_column = start(args.get(2), columns)?;
+    let mut end_row = end(args.get(3), rows)?;
+    let mut end_column = end(args.get(4), columns)?;
+    // Measured: an end before its start is swapped, not refused --
+    // `subMat([1,2;3,4],2,2,1,1)` answers the whole matrix.
+    if start_row > end_row {
+        std::mem::swap(&mut start_row, &mut end_row);
+    }
+    if start_column > end_column {
+        std::mem::swap(&mut start_column, &mut end_column);
     }
     let selected: Vec<Vec<Number>> = matrix.rows[start_row - 1..end_row]
         .iter()
@@ -1957,14 +1972,15 @@ fn index_from_one(value: &Number, name: &str) -> Result<usize, EvalError> {
     Ok(whole)
 }
 
-/// One row number, as a zero-based index that exists.
+/// One row number, as a zero-based index that exists. Measured: row 0 and a row
+/// past the matrix both answer `"Error: Domain error"`, not the `undef` of `1/0`.
 fn row_index(value: &Number, matrix: &study_calc_value::Matrix) -> Result<usize, EvalError> {
     let rows = matrix.rows.len();
     let row = as_exact_integer(value, "row")?
         .to_i32()
-        .ok_or(EvalError::Math(MathError::Domain))?;
+        .ok_or(EvalError::DomainError)?;
     if row < 1 || row as usize > rows {
-        return Err(EvalError::Math(MathError::Domain));
+        return Err(EvalError::DomainError);
     }
     Ok(row as usize - 1)
 }
@@ -2203,6 +2219,50 @@ fn list_slice<'a>(args: &'a [Number], name: &str) -> Result<&'a [Number], EvalEr
         return Err(EvalError::DomainError);
     }
     Ok(&items[start - 1..end])
+}
+
+/// `countIf(List, Value)`: how many elements equal the value.
+///
+/// Measured, and it corrects the catalog's wording: the second argument is not a
+/// criteria *language*. `countIf({1,2,3},2)` → `1` and `countIf({1,2,2},2)` → `2`,
+/// while every string form — `">2"`, `">=2"`, `">1 and <4"` — answers `0`, because a
+/// number is never *equal* to a string.
+fn count_if(args: &[Number]) -> Result<Number, EvalError> {
+    let items = as_list(&args[0], "countIf")?;
+    let matches = items
+        .iter()
+        .filter(|item| equal_value(item, &args[1]))
+        .count();
+    Ok(Number::integer(i64::try_from(matches).unwrap_or(i64::MAX)))
+}
+
+/// `sumIf(List, Value [, SumList])`: the total of the matching elements, or of
+/// the matching positions in `SumList`. Measured: `sumIf({1,2,3},2)` → `2`,
+/// `sumIf({1,2,3},2,{10,20,30})` → `20`, `sumIf({1,2,2},9,{10,20,30})` → `0`.
+fn sum_if(args: &[Number]) -> Result<Number, EvalError> {
+    let items = as_list(&args[0], "sumIf")?;
+    let selected = match args.get(2) {
+        Some(value) => {
+            let sums = as_list(value, "sumIf")?;
+            if sums.len() != items.len() {
+                return Err(EvalError::DomainError);
+            }
+            sums
+        }
+        None => items,
+    };
+    let mut total = Number::integer(0);
+    for (item, selected) in items.iter().zip(selected) {
+        if equal_value(item, &args[1]) {
+            total = total.add(selected);
+        }
+    }
+    Ok(total)
+}
+
+/// Numeric equality, which is what the device's criterion means.
+fn equal_value(left: &Number, right: &Number) -> bool {
+    left.sub(right).is_zero()
 }
 
 /// `cumSum(List)`: the running totals. Measured: `cumSum({1,2,3})` → `{1, 3, 6}`.
@@ -2710,12 +2770,31 @@ mod tests {
                 .to_string(),
             "\"Error: Domain error\""
         );
-        // A row past the matrix is an error, never a panic.
-        assert!(evaluate_str("mRow(2,[1,2;3,4],3)", &settings).is_err());
+        // A row past the matrix is a domain error, never a panic — measured, the
+        // same refusal the device gives for a list index of 0.
+        assert_eq!(
+            evaluate_str("mRow(2,[1,2;3,4],3)", &settings)
+                .unwrap_err()
+                .to_string(),
+            "\"Error: Domain error\""
+        );
+        // Measured: an end before its start is swapped, not refused.
+        assert_eq!(
+            shown("subMat([1,2;3,4],2,2,1,1)", &settings),
+            "[1, 2; 3, 4]"
+        );
         // A truth value has no decimal form, so Approximate keeps it as it is.
         let approximate = Settings::approximate();
         assert_eq!(shown("isPrime(2)", &approximate), "true");
         assert_eq!(shown("isPrime(9)", &approximate), "false");
+        // Measured: the `countIf`/`sumIf` criterion is a **value**, compared by
+        // equality — there is no comparison-string language to support.
+        assert_eq!(shown("countIf({1,2,3},2)", &settings), "1");
+        assert_eq!(shown("countIf({1,2,2},2)", &settings), "2");
+        assert_eq!(shown("countIf({1,2,3},9)", &settings), "0");
+        assert_eq!(shown("sumIf({1,2,3},2)", &settings), "2");
+        assert_eq!(shown("sumIf({1,2,3},2,{10,20,30})", &settings), "20");
+        assert_eq!(shown("sumIf({1,2,2},9,{10,20,30})", &settings), "0");
     }
 
     #[test]

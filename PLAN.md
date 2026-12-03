@@ -412,7 +412,7 @@ Still open, in the order they will bite:
 | errors carry `String`, no source span | P6's entry line needs a caret: typed tokens + `Span` |
 | 56 fixtures of the 300 the gate wants (244 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
 | **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
-| `countIf`/`sumIf` need a criteria string, `SortD` needs a list variable, and complex `exp`/`ln` need the complex functions | three separate unblocks: string literals in the parser, the variable `Scope`, and arithmetic on `Complex` |
+| `SortD` needs a list variable, and complex `exp`/`ln` need the complex functions | two unblocks: the variable `Scope`, and arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | the evaluator has no variable scope, so `Curve::at` clones the expression tree per sample (`shortcut:` in `study-calc-graph`) | a `Scope`/compiled form: `evaluate_in(expr, settings, &Scope)` binds `x` with a store, unblocking fast trace/pan and `seq` with a bound variable |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries, and the two Q1 sub-decisions (sign rule, defective-matrix error) | a general surd type for larger matrices; the sub-decisions are **pending the mathematician's answer** and implemented as proposed, marked `pending:` in `eigen.rs` |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
@@ -445,7 +445,24 @@ Still open, in the order they will bite:
   Also deferred with a reason rather than skipped: `countIf`/`sumIf` need *string*
   criteria (`" >2"`) and the parser has no string literal, and `SortD` takes a list
   **variable**, which needs the store. Both are recorded in `functions.md`.
-  244 → 260 fixtures, 100 → 101 tests, clippy and fmt clean.
+  244 → 267 fixtures, 100 → 101 tests, clippy and fmt clean.
+- **2026-12-04 — the deferred pair was deferred for the wrong reason.** `countIf`
+  and `sumIf` were held back because the catalog spells the second argument
+  `Criteria` and the parser has no string literal. The device says otherwise:
+  `countIf({1,2,3},2)` → `1`, `countIf({1,2,2},2)` → `2`,
+  `sumIf({1,2,3},2,{10,20,30})` → `20`, and **every** string form — `">2"`,
+  `">=2"`, `">1 and <4"` — answers `0`, because a string is never equal to a
+  number. There is no criteria language to support, so both functions landed with
+  equality semantics and no text type. `SortD` stays deferred: that one really does
+  need the variable store.
+- **2026-12-04 — the refusal edges measured, and two of them were wrong.** The
+  `subMat`/`mRow` boundaries were the one thing the first pass guessed at, so the
+  device was asked: a start past the matrix and a row of 0 are both
+  `"Error: Domain error"` (as guessed), but **an end before its start is swapped,
+  not refused** — `subMat([1,2;3,4],2,2,1,1)` answers the whole matrix. `rowAdd`'s
+  out-of-range row is the same refusal, which also confirmed that the row helpers
+  share one error class. Fixed both: `subMat` swaps, and `row_index` now answers
+  `"Error: Domain error"` instead of `undef`.
 
 - **2026-12-04 — items 4, 5 and 6 of the decision memo, built in one pass.** The
   three that were rated "large", "medium" and "depends entirely on the large one"
