@@ -16,7 +16,7 @@ entry grammar, same menus, same graph analysis — and it opens and saves real
 > compatibility, which is the interoperability goal of this project.
 
 **Status: P2 library running.** `study-calc-value`, `-parse`, `-eval`, `-cas`,
-`-giac` and the `study-calc` CLI build and pass 219 fixtures plus 92 tests,
+`-giac` and the `study-calc` CLI build and pass 234 fixtures plus 93 tests,
 including two property
 guards (20 000 random inputs must not panic; every fixture must re-read from its
 printed form). Function names and arities are taken from the device's own catalog,

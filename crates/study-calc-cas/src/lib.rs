@@ -122,6 +122,10 @@ pub struct Request<'a> {
     pub bounds: Option<(&'a str, &'a str)>,
     /// The point a limit approaches.
     pub point: Option<&'a str>,
+    /// The step of a sequence: `seq(f, k, low, high, step)`.
+    pub step: Option<&'a str>,
+    /// The side a limit approaches from, when the entry names one.
+    pub direction: Option<&'a str>,
 }
 
 /// What the backend answered.

@@ -1,9 +1,10 @@
 # Golden cases for P0: exact arithmetic, entry precedence, exactness rules,
 # the display formats and the exact trigonometry the device answers rationally.
 #
-# NOTE `sqrt(2)` and `sin(45)` below record today's *numeric fallback*. The device
-# answers `√2` and `√2/2`; those become goldens with the CAS in P1. Marked with
-# `numeric = true` in spirit, but kept here so the fallback cannot drift.
+# NOTE `sqrt(2)` and `sin(45)` used to record the *numeric fallback*. They are now
+# the device's own answers (`√2`, `√2/2`) because Q2's radical normal form and
+# Q4's fifteen-degree table are in. The device prints a stacked fraction; we
+# print a linear one.
 #
 # Fields: input, expected, and optional angle (deg|rad|grad), mode
 # (exact|approx), float (auto|fixN|sciN). Radians, exact and float=auto are the
@@ -255,7 +256,7 @@ expected = "1"
 [[case]]
 input = "sin(45)"
 angle = "deg"
-expected = "0.707106781187"
+expected = "√2 / 2"
 
 # --- the display formats ----------------------------------------------------
 

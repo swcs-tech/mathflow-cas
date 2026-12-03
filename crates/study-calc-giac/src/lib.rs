@@ -156,17 +156,32 @@ fn command_expression(request: Request<'_>) -> String {
             None => format!("product({input}, {})", request.variable.unwrap_or("k")),
         },
         Command::Seq => match request.bounds {
-            Some((low, high)) => format!(
-                "seq({input}, {0}={low}..{high})",
-                request.variable.unwrap_or("k")
-            ),
+            // Measured: the device's `seq(k^2,k,1,5,2)` is `{1, 9, 25}`, and Giac
+            // writes the step as a third argument to the range.
+            Some((low, high)) => match request.step {
+                Some(step) => format!(
+                    "seq({input}, {0}={low}..{high}, {step})",
+                    request.variable.unwrap_or("k")
+                ),
+                None => format!(
+                    "seq({input}, {0}={low}..{high})",
+                    request.variable.unwrap_or("k")
+                ),
+            },
             None => format!("seq({input}, {})", request.variable.unwrap_or("k")),
         },
-        Command::Limit => format!(
-            "limit({input}, {}, {})",
-            request.variable.unwrap_or("x"),
-            request.point.unwrap_or("0")
-        ),
+        Command::Limit => match request.direction {
+            Some(direction) => format!(
+                "limit({input}, {}, {}, {direction})",
+                request.variable.unwrap_or("x"),
+                request.point.unwrap_or("0")
+            ),
+            None => format!(
+                "limit({input}, {}, {})",
+                request.variable.unwrap_or("x"),
+                request.point.unwrap_or("0")
+            ),
+        },
         Command::Eigenvals => format!("eigenvals({input})"),
         // Giac writes a range with `=`, which is why this is not `sum(f, k)`.
         Command::Sum => match request.bounds {
@@ -364,6 +379,8 @@ mod tests {
             variable: None,
             bounds: None,
             point: None,
+            step: None,
+            direction: None,
         });
         assert_eq!(answer, Ok(Answer::Value(Number::exact(1, 2))));
     }
@@ -381,6 +398,8 @@ mod tests {
                 variable: None,
                 bounds: None,
                 point: None,
+                step: None,
+                direction: None,
             })
             .expect("approx answers");
         let Answer::Value(number) = answer else {
@@ -402,6 +421,8 @@ mod tests {
             variable: None,
             bounds: None,
             point: None,
+            step: None,
+            direction: None,
         });
         assert!(matches!(answer, Err(CasError::Failed(_))));
     }

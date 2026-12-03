@@ -16,6 +16,8 @@ fn system() -> Option<Giac> {
         variable: None,
         bounds: None,
         point: None,
+        step: None,
+        direction: None,
     }) {
         Ok(_) => Some(system),
         Err(CasError::Unavailable(_)) => None,
@@ -32,6 +34,8 @@ fn equivalent(system: &mut Giac, a: &str, b: &str) -> bool {
         variable: None,
         bounds: None,
         point: None,
+        step: None,
+        direction: None,
     }) {
         Ok(Answer::Value(value)) => value.is_zero(),
         Ok(Answer::Symbolic(expression)) => expression.to_string().trim() == "0",
@@ -73,6 +77,8 @@ fn cas_answers_are_equivalent_where_it_matters() {
                 variable: Some("x"),
                 bounds: None,
                 point: None,
+                step: None,
+                direction: None,
             })
             .unwrap_or_else(|error| panic!("{command} {input}: {error}"));
 

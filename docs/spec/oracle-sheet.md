@@ -19,21 +19,23 @@ Rules for the session:
 
 ## 1. Conventions (no setting change)
 
-Rows **1–5** and **20** are now measured — see the rounding block in `display.md`.
-They stay here as the record of what was asked; the open ones are 6 onwards.
+Rows **1–14** are measured — see the blocks in `display.md`. Still open: 15 (the
+`convert()` function form), 16–20 (Degree and Gradian), the number-format block
+(35–40), and what the bare-list regressions store. `SortA`/`SortD` row 12 turned out to need a *variable name*, which is a
+variables feature, not a sort.
 
 | # | Entry | Result | What it decides |
 | --- | --- | --- | --- |
-| 1 | `round(2.5)` | | half away from zero vs half to even |
-| 2 | `round(-2.5)` | | the sign half of the same |
-| 3 | `round(1.5)` | | confirms 1 against 3 |
+| 1 | `round(2.5)` | `2.5` | the one-argument form is display rounding, so no tie is broken |
+| 2 | `round(-2.5, 0)` | `-3.` | half away from zero, negative side — the side that decides it |
+| 3 | `round(1.5, 0)` | | confirms 2 against 3 (not yet typed) |
 | 4 | `mod(-7,3)` | | non-negative remainder (our fixture assumes `2`) |
 | 5 | `mod(7,-3)` | | sign follows divisor or dividend |
 | 6 | `(-8)^(1/3)` | | odd rational roots: `-2` or a principal complex root |
 | 7 | `norm([3,4])` | | vector norm |
 | 8 | `norm([1,2;3,4])` | | which matrix norm the one-argument form means |
-| 9 | `eigVc([1,2;3,4])` | | vector output shape |
-| 10 | `eigVl([1,2;3,4])` | | confirms the name we route to Giac |
+| 9 | `eigVc([1,2;3,4])` | `[-0.824565 -0.415974; 0.565767 -0.909377]` | vector output shape: columns, unit 2-norm, decimals |
+| 10 | `eigVl([1,2;3,4])` | `{-0.372281, 5.37228}` | confirms the name we route to Giac; ascending, decimals |
 | 11 | `5!` | | that factorial is an operator, and how it prints |
 | 12 | `[1,2;3,4]^T` | | the transpose operator, as typed |
 | 13 | `rowAdd([1,2;3,4],1,2)` | | whether row2 is added to row1 in place |

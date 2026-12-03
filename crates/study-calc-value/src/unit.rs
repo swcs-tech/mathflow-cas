@@ -80,35 +80,52 @@ impl Unit {
         };
         Unit::new(dims, self.scale / other.scale, symbol)
     }
+}
 
-    /// How the exponent of base dimension `index` prints.
-    fn exponent(&self, index: usize) -> String {
-        match self.dims[index] {
-            0 => String::new(),
-            1 => String::new(),
-            power => format!("^{power}"),
-        }
+/// A unit exponent as the device prints it: `²`, `³`, or `^n` past nine.
+fn superscript(power: u8) -> String {
+    match power {
+        1 => String::new(),
+        2 => "²".into(),
+        3 => "³".into(),
+        4 => "⁴".into(),
+        5 => "⁵".into(),
+        6 => "⁶".into(),
+        7 => "⁷".into(),
+        8 => "⁸".into(),
+        9 => "⁹".into(),
+        other => format!("^{other}"),
     }
 }
 
 impl fmt::Display for Unit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The device always writes the leading underscore, named or not.
         if let Some(symbol) = self.symbol {
-            return f.write_str(symbol);
+            return write!(f, "_{symbol}");
         }
         if self.is_dimensionless() {
             return Ok(());
         }
-        let mut first = true;
+        // The device's own form, measured: `_kg·_m²/_s`, with the positive
+        // dimensions above the division and the negative ones below.
+        let mut parts: Vec<String> = Vec::new();
+        let mut below: Vec<String> = Vec::new();
         for (index, name) in DIMENSIONS.iter().enumerate() {
-            if self.dims[index] == 0 {
+            let exponent = self.dims[index];
+            if exponent == 0 {
                 continue;
             }
-            if !first {
-                f.write_str("*")?;
-            }
-            write!(f, "{name}{}", self.exponent(index))?;
-            first = false;
+            let target = if exponent > 0 { &mut parts } else { &mut below };
+            target.push(format!("_{name}{}", superscript(exponent.unsigned_abs())));
+        }
+        if parts.is_empty() {
+            parts.push("1".to_string());
+        }
+        f.write_str(&parts.join("·"))?;
+        // Measured: each negative dimension gets its own slash, `_m³/_kg/_s²`.
+        for part in &below {
+            write!(f, "/{part}")?;
         }
         Ok(())
     }
@@ -198,7 +215,7 @@ const UNITS: &[(&str, Dims, f64)] = &[
     ("Pa", [-1, -2, 1, 0, 0, 0, 0], 1.0),
     // Time.
     ("min", [0, 1, 0, 0, 0, 0, 0], 60.0),
-    ("h", [0, 1, 0, 0, 0, 0, 0], 3600.0),
+    ("hr", [0, 1, 0, 0, 0, 0, 0], 3600.0),
     // Imperial, as the device's unit menus offer.
     ("ft", [1, 0, 0, 0, 0, 0, 0], 0.3048),
     ("in", [1, 0, 0, 0, 0, 0, 0], 0.0254),

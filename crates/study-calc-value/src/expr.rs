@@ -9,7 +9,7 @@ use std::fmt;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 
 /// A binary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +170,12 @@ impl Expr {
         Expr::Call("sqrt".to_string(), vec![inner])
     }
 
+    /// `degree√inner`, kept symbolic: `2^(1/3)` is `∛2` on our side (Q3).
+    #[must_use]
+    pub fn nth_root(degree: i64, inner: Expr) -> Self {
+        Expr::Call("nthRoot".to_string(), vec![Expr::integer(degree), inner])
+    }
+
     /// Whether this is the literal `1`.
     #[must_use]
     pub fn is_one(&self) -> bool {
@@ -189,6 +195,157 @@ impl fmt::Display for Expr {
     }
 }
 
+/// The inside of a radical, parenthesised when it needs it: `√(2 + 3)`.
+fn write_radicand(inner: &Expr, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let needs_parens = matches!(inner, Expr::Bin(..) | Expr::Neg(_));
+    if needs_parens {
+        f.write_str("(")?;
+    }
+    write_expr(inner, f, 0)?;
+    if needs_parens {
+        f.write_str(")")?;
+    }
+    Ok(())
+}
+
+/// A root's degree as the device writes it in the radical's notch: `ⁿ√`.
+fn superscript_digits(value: &BigInt) -> String {
+    value
+        .to_string()
+        .chars()
+        .map(|digit| match digit {
+            '0' => '⁰',
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '4' => '⁴',
+            '5' => '⁵',
+            '6' => '⁶',
+            '7' => '⁷',
+            '8' => '⁸',
+            '9' => '⁹',
+            other => other,
+        })
+        .collect()
+}
+
+/// A root's degree as the device writes it: `√` for 2, `∛` and `∜`, then `ⁿ√`.
+///
+/// Shared by the printer and the lexer, so what we print is what we can read back.
+#[must_use]
+pub fn radical_glyph(degree: i64) -> String {
+    match degree {
+        2 => "√".to_string(),
+        3 => "∛".to_string(),
+        4 => "∜".to_string(),
+        other => format!("{}√", superscript_digits(&BigInt::from(other))),
+    }
+}
+
+/// Past this radicand, factoring out squares costs more than it is worth and the
+/// radical is left whole.
+const SQUAREFREE_LIMIT: i64 = 1_000_000_000_000;
+
+/// `√(a/b)` in the normal form Q2 fixed: `(s/b)·√m`, where `ab = s²·m` and `m`
+/// is squarefree and greater than one.
+///
+/// `None` when the root is rational (`m = 1`, which the caller has already
+/// answered exactly) or when the radicand is too large to factor.
+#[must_use]
+pub fn radical_of(value: &BigRational) -> Option<Expr> {
+    let (coefficient, radicand) = radical_parts(value)?;
+    let root = Expr::nth_root(2, Expr::integer(radicand));
+    let reduced = reduce(coefficient)?;
+    let (numerator, denominator) = reduced;
+    let scaled = if numerator == 1 {
+        root
+    } else {
+        Expr::Bin(
+            BinOp::Mul,
+            Box::new(Expr::integer(numerator)),
+            Box::new(root),
+        )
+    };
+    Some(if denominator == 1 {
+        scaled
+    } else {
+        Expr::Bin(
+            BinOp::Div,
+            Box::new(scaled),
+            Box::new(Expr::integer(denominator)),
+        )
+    })
+}
+
+/// The parts of a radical, for callers that build their own tree: `√(5/3)` is
+/// `(1/3)·√15`, so the coefficient is `1/3` and the radicand `15`.
+#[must_use]
+pub fn radical_parts(value: &BigRational) -> Option<(BigRational, i64)> {
+    // Step 1: bring the denominator out of the root. `√(a/b) = √(ab)/b`.
+    let product = value.numer() * value.denom();
+    let product = product.to_i64()?;
+    if product.abs() > SQUAREFREE_LIMIT {
+        // shortcut: no factorisation past this size, so a huge radicand keeps
+        // its denominator inside the root; upgrade if such inputs ever matter.
+        return None;
+    }
+    // Step 2: `ab = s²·m`.
+    let (square, radicand) = split_square(product);
+    if radicand == 1 {
+        return None;
+    }
+    let divisor = value.denom().to_i64()?;
+    // Step 3: `(s/b)·√m`.
+    Some((
+        BigRational::new(BigInt::from(square), BigInt::from(divisor)),
+        radicand,
+    ))
+}
+
+/// A rational as a whole-number numerator and denominator, with the common
+/// factor taken out.
+fn reduce(value: BigRational) -> Option<(i64, i64)> {
+    let common = gcd(value.numer().to_i64()?, value.denom().to_i64()?);
+    Some((
+        value.numer().to_i64()? / common,
+        value.denom().to_i64()? / common,
+    ))
+}
+
+fn gcd(left: i64, right: i64) -> i64 {
+    let (mut a, mut b) = (left.abs(), right.abs());
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a.max(1)
+}
+
+/// `value = s²·m` with `m` squarefree: `24` is `2²·6`.
+fn split_square(value: i64) -> (i64, i64) {
+    let (mut square, mut rest) = (1, value.abs());
+    let mut divisor = 2;
+    while divisor * divisor <= rest {
+        while rest % (divisor * divisor) == 0 {
+            square *= divisor;
+            rest /= divisor * divisor;
+        }
+        divisor += 1;
+    }
+    (square, rest)
+}
+
+/// Whether this is a bare radical, which prints without a separator: `2√2`.
+fn is_radical(expression: &Expr) -> bool {
+    matches!(expression, Expr::Call(name, _) if name == "nthRoot" || name == "sqrt")
+}
+
+/// Whether this is a whole-number literal, the coefficient of a radical.
+fn is_whole_literal(expression: &Expr) -> bool {
+    matches!(expression, Expr::Literal(Literal::Integer(_)))
+}
+
 fn write_expr(expression: &Expr, f: &mut fmt::Formatter<'_>, minimum: u8) -> fmt::Result {
     let level = match expression {
         Expr::Bin(op, ..) => op.precedence(),
@@ -203,7 +360,11 @@ fn write_expr(expression: &Expr, f: &mut fmt::Formatter<'_>, minimum: u8) -> fmt
     match expression {
         Expr::Bin(op, left, right) => {
             write_expr(left, f, if *op == BinOp::Pow { level + 1 } else { level })?;
-            write!(f, " {} ", op.symbol())?;
+            // `2√2`, not `2 * √2`: the coefficient of a radical sits beside it.
+            let juxtaposed = *op == BinOp::Mul && is_whole_literal(left) && is_radical(right);
+            if !juxtaposed {
+                write!(f, " {} ", op.symbol())?;
+            }
             write_expr(right, f, if *op == BinOp::Pow { level } else { level + 1 })?;
         }
         Expr::Neg(inner) => {
@@ -215,15 +376,18 @@ fn write_expr(expression: &Expr, f: &mut fmt::Formatter<'_>, minimum: u8) -> fmt
         Expr::Name(name) if name == "pi" => f.write_str("π")?,
         Expr::Call(name, args) if name == "sqrt" && args.len() == 1 => {
             f.write_str("√")?;
-            let inner = &args[0];
-            let needs_parens = matches!(inner, Expr::Bin(..) | Expr::Neg(_));
-            if needs_parens {
-                f.write_str("(")?;
+            write_radicand(&args[0], f)?;
+        }
+        // Q3: the keypad's radical glyph, `∛` / `∜` / `ⁿ√`.
+        Expr::Call(name, args) if name == "nthRoot" && args.len() == 2 => {
+            match &args[0] {
+                Expr::Literal(Literal::Integer(degree)) => {
+                    f.write_str(&radical_glyph(degree.to_i64().unwrap_or(2)))?;
+                }
+                // Not produced by us; a degree is always a whole number here.
+                _ => f.write_str("√")?,
             }
-            write_expr(inner, f, 0)?;
-            if needs_parens {
-                f.write_str(")")?;
-            }
+            write_radicand(&args[1], f)?;
         }
         Expr::Call(name, args) => {
             write!(f, "{name}(")?;

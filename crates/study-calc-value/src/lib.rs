@@ -23,7 +23,7 @@ pub mod stats;
 pub mod unit;
 
 pub use complex::Complex;
-pub use expr::{BinOp, Expr, Literal};
+pub use expr::{radical_glyph, radical_of, radical_parts, BinOp, Expr, Literal};
 pub use matrix::Matrix;
 pub use unit::{Quantity, Unit};
 
@@ -143,7 +143,7 @@ impl Number {
             Number::Quantity(quantity) => Expr::Bin(
                 BinOp::Mul,
                 Box::new(quantity.value.to_expr()),
-                Box::new(Expr::Name(format!("_{}", quantity.unit))),
+                Box::new(Expr::Name(quantity.unit.to_string())),
             ),
             Number::Matrix(matrix) => Expr::Matrix(
                 matrix
@@ -621,6 +621,15 @@ impl Settings {
             ..Self::default()
         }
     }
+
+    /// Settings with gradians, keeping everything else at its default.
+    #[must_use]
+    pub fn gradians() -> Self {
+        Self {
+            angle: AngleUnit::Gradian,
+            ..Self::default()
+        }
+    }
 }
 
 /// Renders `value` as the device's screen would.
@@ -656,7 +665,9 @@ pub fn format(value: &Number, settings: &Settings) -> String {
             if quantity.unit.is_dimensionless() {
                 value
             } else {
-                format!("{value}_{}", quantity.unit)
+                // Measured: `3.6096·_m` -- the device separates the number from
+                // its unit with a middle dot.
+                format!("{value}·{}", quantity.unit)
             }
         }
         Number::Approx(number) => match settings.float {

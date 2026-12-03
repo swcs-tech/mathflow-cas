@@ -407,18 +407,146 @@ Still open, in the order they will bite:
 
 | Item | What it needs |
 | --- | --- |
-| Simplifying `√8` → `2√2`, `π+π` → `2π`, `2^0.5` → `√2` beyond the half-power case | the CAS slice; hand-rolling it duplicates Giac |
-| `sin(45°)` → `√2/2` and the other radical trig values | a radical-aware trig table, or Giac's `simplify` |
-| `(-8)^(1/3)` → `-2` (odd rational roots) | radical support in `power` |
+| Collecting like surds: `√2 + √8` stays `√2 + 2√2`, `π+π` stays `π + π` | `simplify`'s job by decision (Q2), so the CAS slice, not the display |
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
 | errors carry `String`, no source span | P6's entry line needs a caret: typed tokens + `Span` |
-| 84 fixtures of the 300 the gate wants (216 today: 89 + 95 + 32) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
-| **financial** (`tvmPmt` `tvmI` `tvmPV` `tvmFV` `tvmN`), unit constants (`_c` `_g` `_h` `_G`) and `convert()`, matrix row operations, `norm`, `eigVc`, `SinReg` | the signatures are now known from the catalog (`docs/spec/catalog-status.md`); what is left is the **numbers** — PpY/CpY and cash-flow signs, the constant glyphs, and each fit's output shape — rows 1–44 of the sheet |
+| 56 fixtures of the 300 the gate wants (244 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
+| **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
+| `countIf`/`sumIf` need a criteria string, `SortD` needs a list variable, and complex `exp`/`ln` need the complex functions | three separate unblocks: string literals in the parser, the variable `Scope`, and arithmetic on `Complex` |
 | the evaluator has no variable scope, so `Curve::at` clones the expression tree per sample (`shortcut:` in `study-calc-graph`) | a `Scope`/compiled form: `evaluate_in(expr, settings, &Scope)` binds `x` with a store, unblocking fast trace/pan and `seq` with a bound variable |
-| complex, list and matrix values; statistics, distributions, units, finance | types first: a value that can hold each, then the functions in `docs/spec/functions.md` |
+| exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries, and the two Q1 sub-decisions (sign rule, defective-matrix error) | a general surd type for larger matrices; the sub-decisions are **pending the mathematician's answer** and implemented as proposed, marked `pending:` in `eigen.rs` |
+| `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
 
+- **2026-12-04 — P2's remaining list, matrices and primes, measured and built.**
+  The item list was a guess until the device answered; eighteen queries later,
+  every convention below is **M** rather than assumed:
+  - **`isPrime`** answers a truth value: `isPrime(2)` → `true`, and `1`, `0`, `4`,
+    `-7` → `false`. Trial division up to 10^12; past that it declines instead of
+    guessing. `nextPrime` is not in the catalog, so there was nothing else in that
+    family to build.
+  - **Matrices**: `mRow(Expr, Matrix, Index)` scales a row; `mRowAdd` changes **i2**
+    (`mRowAdd(2,[1,2;3,4],1,2)` → `[1, 2; 5, 8]`); `subMat`'s four indices are
+    optional, positional, 1-based and **clamped**; `rowDim`/`colDim` answer one
+    number; `rowNorm` is the largest row sum of absolute values, not the largest
+    entry (`rowNorm([1,-2;3,4])` → `7`).
+  - **Lists**: `sum`/`product` take a slice whose indices are **1-based and
+    inclusive** (`sum({1,2,3},2)` → `5`), `cumSum({1,2,3})` → `{1, 3, 6}` (the
+    catalog also carries `cumulativeSum`).
+  - **A second failure style.** `sum({1,2,3},0,2)` answers
+    `"Error: Domain error"`, which is *not* the `undef` the device prints for
+    `1/0`. So `EvalError::DomainError` is new and the index and sub-matrix checks
+    use it; the old `MathError::Domain` → `undef` mapping is untouched.
+  - **`seq`/`lim` optional arguments**: `seq(k^2,k,1,5,2)` → `{1, 9, 25}` and
+    `lim(sin(x)/x,x,0,-1)` → `1`. `Request` gained `step` and `direction`, and the
+    entry-line path in the app was splitting arguments itself, so it needed the same
+    two arms — the step had been silently dropped until then.
+  Also deferred with a reason rather than skipped: `countIf`/`sumIf` need *string*
+  criteria (`" >2"`) and the parser has no string literal, and `SortD` takes a list
+  **variable**, which needs the store. Both are recorded in `functions.md`.
+  244 → 260 fixtures, 100 → 101 tests, clippy and fmt clean.
+
+- **2026-12-04 — items 4, 5 and 6 of the decision memo, built in one pass.** The
+  three that were rated "large", "medium" and "depends entirely on the large one"
+  turned out to stack cleanly:
+  - **Radical normal form (Q2).** `radical_parts` does `√(a/b) = (s/b)·√m` with
+    `ab = s²m`, and `square_root` builds the tree from it, so `√(5/3)` prints
+    `√15 / 3`, `√8` prints `2√2`, `√(4/9)` prints `2/3`. `stDevSamp({1,2,3,4})` is
+    now `√15 / 3` and `stDevPop` `√5 / 2` — the last mismatch in that family, closed.
+  - **Trig table (Q4).** `sin_table`/`tan_table` cover all 24 multiples of fifteen
+    degrees with quadrant reduction, cos deriving from `sin(x+90°)`: `sin(15)` →
+    `(√6 - √2) / 4`, `cos(15)` → `(√6 + √2) / 4`, `tan(15)` → `2 - √3`. Works in
+    gradians too; a pole is still `undef`.
+  - **Eigen-data (Q1 = B).** New `study-calc-eval/src/eigen.rs`: a `Surd` type
+    (`p + q√m`) whose sign is decided exactly, `eigVl` → `{(5 - √33) / 2, (5 + √33) / 2}`
+    and `eigVc` → `[4, 4; 3 - √33, 3 + √33]`. A 2×2 with non-integer entries, a
+    larger matrix, or an unfactorable discriminant returns `Ok(None)` and still goes
+    to Giac. Both Q1 sub-decisions are implemented as proposed and marked `pending:`
+    in the code, one line each to flip when the answer arrives.
+  Also in this pass: the glyphs `∛ ∜ ⁿ√` lex and parse (not just print), so `∛8` →
+  `2`; `8^(1/3)` → exact `2` and `2^(1/3)` stays `∛2`. Three fixture *expectations*
+  changed rather than being preserved — `sqrt(50)`, `stdev(...)`, `sin(45°)` — each
+  now matching the device instead of our older fallback. 83 names, 244 fixtures,
+  100 tests, clippy and fmt clean.
+
+- **2026-12-04 — the five mathematical conventions are ruled on.** Written up in
+  `decision.md` / `decision.id.md`, decided by the product owner:
+  - **Q1 = B**: eigenvalues exact, eigenvectors unnormalised — so `(5±√33)/2` and
+    `(4, 3±√33)`, which puts surd arithmetic under `eigVl`/`eigVc`. Open: the sign
+    rule, and which error a defective matrix returns (the device leaks `1.E-15`).
+  - **Q2 approved**: radicals are rationalised and squarefree-extracted,
+    `√(a/b) = (s/b)·√m` with `ab = s²m`; like surds are **not** collected — that is
+    `simplify`'s job.
+  - **Q3 = glyph radicals**: `√ ∛ ∜ ⁿ√`, not the device's `2^(1/3)` power form. A
+    deliberate divergence, because the physical keypad's root key is a glyph. The
+    exactness rule still follows the device (`8^(1/3)` → `2`, `2^(1/3)` symbolic).
+  - **Q4 = B**: exact trigonometric values for every multiple of 15°, so the user
+    gets a finished answer; the golden-ratio family (18°/36°) is rejected because
+    nested surds are not a finished answer.
+  - **Q5 closed**: half away from zero, `round(-2.5, 0)` → `-3.`, measured on both
+    signs — and already what the code does.
+  Consequence for the engine: two measured defects remain to fix (`8^(1/3)` prints
+  `2.`; `2^(1/3)` prints a decimal instead of staying symbolic), plus the glyph
+  lexer/printer work, the 15° trig table, and surd arithmetic.
+- **2026-12-04 — the skipped items, done instead of deferred.** Everything that
+  needed no decision was written, and two of them were not optional:
+  - **Postfix `!`** — `5!` → `120`, `2^3!` → `64` (binding tighter than `^`, **A**
+    until measured). Measured on the device in the previous pass; now implemented
+    in the parser as a postfix that wraps the operand in `factorial(...)`.
+  - **The four constants** `_c` `_g` `_h` `_G`, as approximate values carrying SI
+    units. That is what exposed a real defect: **`_h` was the hour**, so
+    `60_min + 1_h` resolved Planck's constant over a second and refused to add. The
+    catalog says the hour is `hr (hour)`, so the unit table now says `_hr` and `_h`
+    is Planck.
+  - **The device's unit formatting, measured**: value and unit are separated by
+    `·` (`3.6096·_m`), negative dimensions chain as `/_kg/_s²`, and exponents are
+    superscript (`_m²`). We printed `3.6096_m` and `_m*s^-1`; now we print the
+    device's form, which changed nine fixtures and one test.
+  82 names, 234 fixtures, 93 tests, clippy and fmt clean.
+- **2026-12-04 — second session: constants, units, eigenvalues, real roots.** Two
+  mechanical lessons first: `Ctrl+A`, `Backspace` clears the entry line when `Esc`
+  will not, and a pasted line containing `{}` arrives **asynchronously**, so a
+  second paste can land inside the first — one expression per line needs ~1.2 s,
+  and `{…}` lists are the fragile case. Measured and landed:
+  - **`(-8)^(1/3)` is `-2`.** A negative base with an odd denominator takes the
+    real root; an even denominator stays `"Error: Non-real result"`. Implemented
+    (`(-8)^(2/3)` → `4` too), which closes an item that had been sitting as
+    "radical support in `power`". `8^(1/3)` still answers `2.` rather than `2`,
+    because only the negative path is exact — **A**.
+  - **The `▶` conversion operator exists and pastes**: `1_m▶_ft` → `3.28084_ft`,
+    and `3_m+2_ft` → `3.6096_m` confirms the left unit wins, as we already do.
+  - **The constants are `_c`, `_g`, `_h`** with units attached (`2.99792E8 _m/_s`,
+    `9.80665 _m/_s²`, `6.62607E-34 _kg·_m²/_s`); `_G` unmeasured.
+  - **`eigVl` is a list of decimals, `eigVc` a matrix with the vectors as
+    columns** — not the radicals Giac gives, so that is a decision before code.
+  - **The bare-list regression form stores, it does not answer**:
+    `LinRegMx {1,2,3},{3,5,7}` → `Done`. Only the parenthesised form returns
+    values, which is the one we implement.
+  82 names, 230 fixtures, 93 tests, clippy and fmt clean.
+- **2026-12-04 — the sheet's open rows, measured and landed.** Clipboard paste is
+  what made the driving work: `SendKeys` per keystroke dropped symbols when the app
+  was busy, and `Set-Clipboard` + `Ctrl+V` types a whole expression reliably, one
+  per entry line. Eleven answers, all now in `display.md`:
+  - **The TVM convention, complete**: `tvmPmt(360, 6, 200000, 0, 12, 12)` →
+    `-1199.1`; cash that arrives is positive, `[PpY] [CpY] [PmtAt]` default to
+    1, 1, 0, and `tvmI`/`tvmN` take `Pmt` third. All five solvers are implemented
+    and invert each other to ten digits.
+  - **Statistics are exact on exact input**: `varSamp({1,2,3,4})` → `5/3`,
+    `varPop` → `5/4`, `stDevSamp` → `√15/3`, `stDevPop` → `√5/2`. Both variances
+    are now computed over `BigRational`, so they match; the standard deviations
+    still print decimals, because the device rationalises the radical and we do
+    not yet — the one remaining mismatch in this family, recorded as such.
+  - **`norm(Vector)` is Euclidean, `norm(Matrix)` is Frobenius, both exact**
+    (`5`, `√30`); `rowAdd([1,2;3,4],1,2)` → `[1, 2; 4, 6]` (row2 ← row1 + row2),
+    `rowSwap` → `[3, 4; 1, 2]`. Implemented as measured.
+  - **`5!` → 120** and `_c` → `2.99792E8 · _m/_s`: factorial is an operator and the
+    constant carries units, so `factorial(`/`c` are our own names.
+  - **Two refusals worth keeping**: `SortA({3,1,2})` → `"Error: Argument must be a
+    variable name."` — the device sorts a *list variable*, not a literal, so our
+    literal-sorting `SortA` is a divergence; and `[1,2;3,4]^T` → `"Error: Invalid
+    data type"`, because transpose needs the keyboard's glyph, not `^T`.
+  79 names, 227 fixtures, 93 tests, clippy and fmt clean.
 - **2026-12-04 — the software driven, and three answers changed the code.** The
   trial is not a screen to photograph: the window takes keystrokes
   (`SendKeys`), answers P/Invoke window capture, and one query per line with a

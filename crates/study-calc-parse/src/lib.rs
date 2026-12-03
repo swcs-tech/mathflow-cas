@@ -19,7 +19,7 @@ use std::fmt;
 
 use num_bigint::BigInt;
 
-pub use study_calc_value::{BinOp, Expr, Literal};
+pub use study_calc_value::{radical_glyph, BinOp, Expr, Literal};
 
 /// Why the input could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,10 +56,14 @@ enum Token {
     Star,
     Slash,
     Caret,
+    /// `!`, the device's postfix factorial.
+    Bang,
     LeftParen,
     RightParen,
     /// `√`, which the display prints and the device's key inserts.
     Sqrt,
+    /// `∛`, `∜`, or `ⁿ√`: a root with an explicit degree (Q3).
+    Root(u32),
     /// `{` … `}`, the device's list literal.
     LeftBrace,
     RightBrace,
@@ -82,8 +86,10 @@ impl Token {
             Token::Star => "*".into(),
             Token::Slash => "/".into(),
             Token::Caret => "^".into(),
+            Token::Bang => "!".into(),
             Token::LeftParen => "(".into(),
-            Token::Sqrt => "√".into(),
+            Token::Sqrt => radical_glyph(2),
+            Token::Root(degree) => radical_glyph(i64::from(*degree)),
             Token::LeftBrace => "{".into(),
             Token::LeftBracket => "[".into(),
             Token::RightBracket => "]".into(),
@@ -101,8 +107,28 @@ impl Token {
     /// A literal cannot: `2 3` and `(1+2)3` are refused, as the device refuses
     /// them. Lists are the exception, and they carry their own separator.
     fn starts_factor(&self) -> bool {
-        matches!(self, Token::Name(_) | Token::LeftParen | Token::Sqrt)
+        matches!(
+            self,
+            Token::Name(_) | Token::LeftParen | Token::Sqrt | Token::Root(_)
+        )
     }
+}
+
+/// A superscript digit, read back to the digit it stands for: `⁵` → `5`.
+fn superscript_digit(glyph: char) -> Option<char> {
+    Some(match glyph {
+        '⁰' => '0',
+        '¹' => '1',
+        '²' => '2',
+        '³' => '3',
+        '⁴' => '4',
+        '⁵' => '5',
+        '⁶' => '6',
+        '⁷' => '7',
+        '⁸' => '8',
+        '⁹' => '9',
+        _ => return None,
+    })
 }
 
 fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
@@ -133,6 +159,10 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
                 tokens.push(Token::Caret);
                 index += 1;
             }
+            '!' => {
+                tokens.push(Token::Bang);
+                index += 1;
+            }
             'π' => {
                 tokens.push(Token::Name("pi".to_string()));
                 index += 1;
@@ -155,6 +185,36 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
             '√' => {
                 tokens.push(Token::Sqrt);
                 index += 1;
+            }
+            '∛' => {
+                tokens.push(Token::Root(3));
+                index += 1;
+            }
+            '∜' => {
+                tokens.push(Token::Root(4));
+                index += 1;
+            }
+            // `ⁿ√x`: superscript digits, then the radical. They only mean a
+            // degree together, so a lone run is an error rather than a number.
+            // A guard, not a range: `¹²³` are Latin-1 and the rest are U+2070+.
+            c if superscript_digit(c).is_some() => {
+                let mut degree = String::new();
+                while let Some(digit) = chars.get(index).and_then(|c| superscript_digit(*c)) {
+                    degree.push(digit);
+                    index += 1;
+                }
+                if chars.get(index) != Some(&'√') {
+                    return Err(ParseError::UnexpectedChar(chars[index - 1]));
+                }
+                index += 1;
+                let degree: u32 = degree
+                    .parse()
+                    .map_err(|_| ParseError::UnexpectedChar('√'))?;
+                tokens.push(if degree == 2 {
+                    Token::Sqrt
+                } else {
+                    Token::Root(degree)
+                });
             }
             '{' => {
                 tokens.push(Token::LeftBrace);
@@ -402,7 +462,7 @@ impl Parser {
     }
 
     fn parse_power(&mut self) -> Result<Expr, ParseError> {
-        let base = self.parse_primary()?;
+        let base = self.parse_postfix()?;
         if *self.peek() == Token::Caret {
             self.advance();
             // Right-associative, and the exponent may be signed: 2^-3.
@@ -410,6 +470,16 @@ impl Parser {
             return Ok(Expr::Bin(BinOp::Pow, Box::new(base), Box::new(exponent)));
         }
         Ok(base)
+    }
+
+    /// `5!` is `factorial(5)`, and it binds tighter than `^` (`2^3!` is `2^6`).
+    fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
+        let mut value = self.parse_primary()?;
+        while *self.peek() == Token::Bang {
+            self.advance();
+            value = Expr::Call("factorial".into(), vec![value]);
+        }
+        Ok(value)
     }
 
     fn enter(&mut self) -> Result<(), ParseError> {
@@ -461,6 +531,10 @@ impl Parser {
             Token::Sqrt => {
                 let inner = self.parse_power()?;
                 Ok(Expr::square_root(inner))
+            }
+            Token::Root(degree) => {
+                let inner = self.parse_power()?;
+                Ok(Expr::nth_root(i64::from(degree), inner))
             }
             // `[1, 2; 3, 4]` is a matrix; rows end at `;`.
             Token::LeftBracket => {
@@ -618,5 +692,20 @@ mod tests {
         assert!(parse("(1+2").is_err());
         assert!(parse("1+").is_err());
         assert!(parse("*3").is_err());
+    }
+
+    #[test]
+    fn radical_glyphs_are_typeable_and_round_trip() {
+        // Q3: the keypad has these glyphs, so the printed form must parse back.
+        assert_eq!(render("∛8"), "∛8");
+        assert_eq!(render("∜16+1"), "∜16 + 1");
+        assert_eq!(render("⁵√32"), "⁵√32");
+        assert_eq!(render("²√9"), "√9", "a degree of two is the plain glyph");
+        // The printer's own output round-trips through the lexer.
+        let printed = parse("∛2").expect("parses").to_string();
+        assert_eq!(printed, "∛2");
+        assert_eq!(parse(&printed).expect("re-parses").to_string(), "∛2");
+        // Superscripts only mean a degree: a lone run is refused.
+        assert!(parse("⁵+1").is_err());
     }
 }

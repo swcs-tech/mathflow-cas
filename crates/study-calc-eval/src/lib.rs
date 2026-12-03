@@ -18,13 +18,15 @@ use std::fmt;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{Signed, ToPrimitive};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use study_calc_cas::{Answer, Cas, Command, Request};
 use study_calc_parse::{parse, BinOp, Expr};
 use study_calc_value::{
-    AngleUnit, ComplexFormat, FloatMode, MathError, Number, NumberMode, Settings,
+    radical_of, AngleUnit, ComplexFormat, FloatMode, MathError, Number, NumberMode, Settings,
     SIGNIFICANT_DIGITS,
 };
+
+mod eigen;
 
 /// Why an expression has no value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,10 +62,17 @@ pub enum EvalError {
     UnknownUnit(String),
     /// A matrix function was given something that is not a matrix.
     NotAMatrix(String),
+    /// An argument outside the range the function accepts. Measured: the device
+    /// answers `"Error: Domain error"`, which is **not** the `undef` it prints for
+    /// `1/0`.
+    DomainError,
     /// A command was typed without the argument it needs.
     LexicalError,
     /// The algebra system refused or failed.
     Cas(String),
+    /// `eigVc` of a matrix that has no eigenbasis. Measured on the device: it
+    /// answers duplicate columns plus `1.E-15` of noise instead.
+    NotDiagonalisable,
     /// Two units whose dimensions do not match.
     IncompatibleUnits(String, String),
 }
@@ -91,8 +100,10 @@ impl fmt::Display for EvalError {
             EvalError::NotAList(name) => write!(f, "{name} needs a list"),
             EvalError::UnknownUnit(name) => write!(f, "unknown unit: {name}"),
             EvalError::NotAMatrix(name) => write!(f, "{name} needs a matrix"),
+            EvalError::DomainError => f.write_str("\"Error: Domain error\""),
             EvalError::LexicalError => f.write_str("that command needs an argument"),
             EvalError::Cas(message) => f.write_str(message),
+            EvalError::NotDiagonalisable => f.write_str("\"Error: Matrix is not diagonalisable\""),
             EvalError::IncompatibleUnits(a, b) => {
                 write!(f, "incompatible units: {a} and {b}")
             }
@@ -136,19 +147,30 @@ pub fn evaluate_with(
     system: &mut dyn Cas,
 ) -> Result<Number, EvalError> {
     if let Expr::Call(name, args) = expression {
+        // Q1: a 2x2 matrix is answered exactly here, before the algebra system
+        // sees it, because the CAS returns radicals only sometimes and never in
+        // the unnormalised form Q1 asks for.
+        if let Some(answer) = eigen::native_eigen(expression, settings)? {
+            return Ok(answer);
+        }
         if let Some(command) = cas_command(name) {
             let text: Vec<String> = args.iter().map(ToString::to_string).collect();
-            // `lim(f, x, a)` carries a point instead of bounds.
+            // `lim(f, x, a)` carries a point instead of bounds, and the optional
+            // fourth argument is the side it approaches from: measured,
+            // `lim(sin(x)/x, x, 0, -1)` prints `lim(x→0⁻)` and answers `1`.
             if command == Command::Limit {
                 let input = text.first().cloned().unwrap_or_default();
                 let variable = text.get(1).cloned().unwrap_or_else(|| "x".to_string());
                 let point = text.get(2).cloned().unwrap_or_else(|| "0".to_string());
+                let direction = text.get(3).cloned();
                 let request = Request {
                     command,
                     input: &input,
                     variable: Some(variable.as_str()),
                     bounds: None,
                     point: Some(point.as_str()),
+                    step: None,
+                    direction: direction.as_deref(),
                 };
                 return match system.run(request) {
                     Ok(Answer::Value(value)) => Ok(value),
@@ -156,24 +178,35 @@ pub fn evaluate_with(
                     Err(error) => Err(EvalError::Cas(error.to_string())),
                 };
             }
-            let (input, variable, low, high) = match (command.takes_variable(), text.len()) {
+            let (input, variable, low, high, step) = match (command.takes_variable(), text.len()) {
+                // `seq(f, k, low, high, step)`: measured, `seq(k^2,k,1,5,2)` → `{1, 9, 25}`.
+                (true, 5) => (
+                    text[0].clone(),
+                    text[1].clone(),
+                    Some(text[2].clone()),
+                    Some(text[3].clone()),
+                    Some(text[4].clone()),
+                ),
                 // A definite integral or a sum names its bounds.
                 (true, 4) => (
                     text[0].clone(),
                     text[1].clone(),
                     Some(text[2].clone()),
                     Some(text[3].clone()),
+                    None,
                 ),
-                (true, 2..=3) => (text[0].clone(), text[1].clone(), None, None),
+                (true, 2..=3) => (text[0].clone(), text[1].clone(), None, None, None),
                 (true, _) => (
                     text.first().cloned().unwrap_or_default(),
                     "x".to_string(),
+                    None,
                     None,
                     None,
                 ),
                 (false, _) => (
                     text.first().cloned().unwrap_or_default(),
                     String::new(),
+                    None,
                     None,
                     None,
                 ),
@@ -192,6 +225,8 @@ pub fn evaluate_with(
                 },
                 bounds,
                 point: None,
+                step: step.as_deref(),
+                direction: None,
             };
             return match system.run(request) {
                 Ok(Answer::Value(value)) => Ok(value),
@@ -225,7 +260,13 @@ fn cas_command(name: &str) -> Option<Command> {
 pub fn evaluate(expression: &Expr, settings: &Settings) -> Result<Number, EvalError> {
     let value = evaluate_exact(expression, settings)?;
     let value = match settings.mode {
-        NumberMode::Approximate => Number::approx(value.to_f64()),
+        // A truth value has no decimal form, so Approximate leaves it alone:
+        // `isPrime(2)` is `true` in every mode (the device is unmeasured here,
+        // but `true.` has no meaning to fall back to).
+        NumberMode::Approximate => match &value {
+            Number::Symbolic(expression) if is_truth_value(expression) => value,
+            _ => Number::approx(value.to_f64()),
+        },
         NumberMode::Auto | NumberMode::Exact => value,
     };
     // Only a float can be infinite; an exact integer of 3 000 digits is fine.
@@ -233,6 +274,11 @@ pub fn evaluate(expression: &Expr, settings: &Settings) -> Result<Number, EvalEr
         return Err(EvalError::Overflow);
     }
     Ok(value)
+}
+
+/// Whether this symbol is one of the two truth values, which never become decimals.
+fn is_truth_value(expression: &Expr) -> bool {
+    matches!(expression, Expr::Name(name) if name == "true" || name == "false")
 }
 
 fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, EvalError> {
@@ -264,6 +310,10 @@ fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, Eval
             }
         }
         Expr::Call(name, args) => {
+            // The same exact 2x2 eigen-data, for callers with no algebra system.
+            if let Some(answer) = eigen::native_eigen(expression, settings)? {
+                return Ok(answer);
+            }
             let values = args
                 .iter()
                 .map(|arg| evaluate_exact(arg, settings))
@@ -296,6 +346,49 @@ fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, Eval
 /// float that overflows is an error rather than a hanging process.
 const MAX_EXACT_EXPONENT: i32 = 10_000;
 
+/// `(-8)^(1/3)` is `-2` on the device: a negative base with an odd denominator
+/// takes the real root, not a complex principal one. `(-8)^(1/2)` stays a domain
+/// error, which is measured too.
+fn odd_root_power(base: &BigRational, exponent: &BigRational) -> Option<Number> {
+    if !base.is_negative() || exponent.denom() % 2 == BigInt::zero() {
+        return None;
+    }
+    let magnitude = -base.clone();
+    let exact = perfect_root(magnitude.numer(), exponent.denom().to_u32()?)
+        .zip(perfect_root(magnitude.denom(), exponent.denom().to_u32()?));
+    let power = exponent.numer().to_i32()?;
+    if let Some((numerator, denominator)) = exact {
+        let root = BigRational::new(-numerator, denominator);
+        return Some(Number::rational(root.pow(power)));
+    }
+    // Not a perfect root: the real value, with the sign the numerator decides.
+    let magnitude = magnitude.to_f64()?.powf(exponent.to_f64()?);
+    let sign = if exponent.numer() % 2 == BigInt::zero() {
+        1.0
+    } else {
+        -1.0
+    };
+    Some(Number::approx(sign * magnitude))
+}
+
+/// `8^(1/3)` is `2` on the device: a positive exact base raised to a fractional
+/// power is exact whenever the base is a perfect `q`-th power.
+fn perfect_root_power(base: &BigRational, exponent: &BigRational) -> Option<Number> {
+    let degree = exponent.denom().to_u32()?;
+    let numerator = perfect_root(base.numer(), degree)?;
+    let denominator = perfect_root(base.denom(), degree)?;
+    let power = exponent.numer().to_i32()?;
+    Some(Number::rational(
+        BigRational::new(numerator, denominator).pow(power),
+    ))
+}
+
+/// The exact `degree`-th root of a whole number, when it has one.
+fn perfect_root(value: &BigInt, degree: u32) -> Option<BigInt> {
+    let root = num_integer::Roots::nth_root(value, degree);
+    (&root.pow(degree) == value).then_some(root)
+}
+
 fn power(base: &Number, exponent: &Number, settings: &Settings) -> Result<Number, EvalError> {
     // `2^0.5` in Exact mode is `√2` on the device, not a float.
     if !matches!(settings.mode, NumberMode::Approximate) {
@@ -304,6 +397,26 @@ fn power(base: &Number, exponent: &Number, settings: &Settings) -> Result<Number
                 let root = square_root(base, settings)?;
                 if matches!(root, Number::Symbolic(_)) {
                     return Ok(root);
+                }
+            }
+        }
+    }
+    if let (Number::Exact(base_rational), Number::Exact(exponent_rational)) = (base, exponent) {
+        if let Some(answered) = odd_root_power(base_rational, exponent_rational) {
+            return Ok(answered);
+        }
+        // Q3: a fractional power of an exact base is exact for a perfect root and
+        // symbolic otherwise -- `2^(1/3)` must not fall to a float.
+        if !exponent_rational.is_integer()
+            && !base_rational.is_negative()
+            && !(base_rational.is_zero() && exponent_rational.is_negative())
+        {
+            if let Some(answered) = perfect_root_power(base_rational, exponent_rational) {
+                return Ok(answered);
+            }
+            if !matches!(settings.mode, NumberMode::Approximate) {
+                if let Some(degree) = exponent_rational.denom().to_i64() {
+                    return Ok(Number::symbolic(Expr::nth_root(degree, base.to_expr())));
                 }
             }
         }
@@ -318,6 +431,27 @@ fn power(base: &Number, exponent: &Number, settings: &Settings) -> Result<Number
         // Too large to raise: fall through to floats.
     }
     float_power(base, exponent.to_f64())
+}
+
+/// `∛x` is `x^(1/3)`, so the exactness rules stay in one place: an exact
+/// radicand gives an exact root when it is a perfect one, and a symbol otherwise.
+fn nth_root(degree: &Number, value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+    let Number::Exact(degree) = degree else {
+        return Err(EvalError::Math(MathError::Domain));
+    };
+    // A degree is the small whole number counted off the radical's notch.
+    let Some(whole) = degree
+        .is_integer()
+        .then(|| degree.to_integer())
+        .and_then(|d| d.to_u32())
+    else {
+        return Err(EvalError::Math(MathError::Domain));
+    };
+    if whole < 2 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let exponent = Number::rational(BigRational::new(BigInt::one(), BigInt::from(whole)));
+    power(value, &exponent, settings)
 }
 
 fn float_power(base: &Number, exponent: f64) -> Result<Number, EvalError> {
@@ -335,6 +469,14 @@ fn float_power(base: &Number, exponent: f64) -> Result<Number, EvalError> {
     Ok(Number::approx(value))
 }
 
+/// A physical constant: its value in SI, and its dimensions.
+fn physical(value: f64, dims: [i8; 7]) -> Result<Number, EvalError> {
+    Ok(Number::Quantity(Box::new(study_calc_value::Quantity::new(
+        Number::approx(value),
+        study_calc_value::unit::Unit::new(dims, 1.0, None),
+    ))))
+}
+
 fn constant(name: &str, settings: &Settings) -> Result<Number, EvalError> {
     match name {
         // Measured: Auto and Exact print `π`; only Approximate prints a decimal.
@@ -348,6 +490,13 @@ fn constant(name: &str, settings: &Settings) -> Result<Number, EvalError> {
         }),
         // Measured: with Real or Complex Format = Real, a non-real answer is an
         // error; with Rectangular it is `i`.
+        // Measured on the device: `_c` prints `2.99792E8·_m/_s`, so a constant is
+        // an approximate value carrying a unit, and its name starts with `_` like
+        // any unit symbol -- which is why these arms come first.
+        "_c" => physical(2.997_924_58e8, [1, -1, 0, 0, 0, 0, 0]),
+        "_g" => physical(9.806_65, [1, -2, 0, 0, 0, 0, 0]),
+        "_h" => physical(6.626_070_15e-34, [2, -1, 1, 0, 0, 0, 0]),
+        "_G" => physical(6.674_3e-11, [3, -2, -1, 0, 0, 0, 0]),
         // `10_m` is ten times the metre: a unit is a value like any other.
         unit if unit.starts_with('_') => match study_calc_value::unit::unit(&unit[1..]) {
             Some(found) => Ok(Number::Quantity(Box::new(study_calc_value::Quantity::new(
@@ -459,6 +608,13 @@ pub const FUNCTIONS: &[Function] = &[
         name: "sqrt",
         arity: Arity::Fixed(1),
         eval: |a, s| square_root(&a[0], s),
+    },
+    // The glyphs `∛` `∜` `ⁿ√` parse to this call, and it accepts the same name
+    // typed out. The function is ours, not the device's.
+    Function {
+        name: "nthRoot",
+        arity: Arity::Fixed(2),
+        eval: |a, s| nth_root(&a[0], &a[1], s),
     },
     Function {
         name: "exp",
@@ -589,6 +745,31 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| net_present_value(a),
     },
     Function {
+        name: "tvmPmt",
+        arity: Arity::Range(4, 7),
+        eval: |a, _| tvm_payment(a),
+    },
+    Function {
+        name: "tvmFV",
+        arity: Arity::Range(4, 7),
+        eval: |a, _| tvm_future(a),
+    },
+    Function {
+        name: "tvmPV",
+        arity: Arity::Range(4, 7),
+        eval: |a, _| tvm_present(a),
+    },
+    Function {
+        name: "tvmN",
+        arity: Arity::Range(4, 7),
+        eval: |a, _| tvm_periods(a),
+    },
+    Function {
+        name: "tvmI",
+        arity: Arity::Range(4, 7),
+        eval: |a, _| tvm_interest(a),
+    },
+    Function {
         name: "irr",
         arity: Arity::AtLeast(1),
         eval: |a, _| internal_rate(a),
@@ -618,6 +799,11 @@ pub const FUNCTIONS: &[Function] = &[
         name: "nPr",
         arity: Arity::Fixed(2),
         eval: |a, _| permutations(&a[0], &a[1]),
+    },
+    Function {
+        name: "isPrime",
+        arity: Arity::Fixed(1),
+        eval: |a, _| is_prime(&a[0]),
     },
     // Lists of arguments.
     Function {
@@ -667,13 +853,24 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "sum",
-        arity: Arity::Fixed(1),
-        eval: |a, _| total(&a[0]),
+        arity: Arity::Range(1, 3),
+        eval: |a, _| total(a),
     },
     Function {
         name: "product",
+        arity: Arity::Range(1, 3),
+        eval: |a, _| product_of(a),
+    },
+    Function {
+        name: "cumSum",
         arity: Arity::Fixed(1),
-        eval: |a, _| product_of(&a[0]),
+        eval: |a, _| cumulative_sum(&a[0]),
+    },
+    // The catalog carries both spellings; `cumulativeSum` is the long one.
+    Function {
+        name: "cumulativeSum",
+        arity: Arity::Fixed(1),
+        eval: |a, _| cumulative_sum(&a[0]),
     },
     Function {
         name: "mean",
@@ -688,14 +885,24 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "stdev",
         arity: Arity::Fixed(1),
-        eval: |a, _| standard_deviation(&a[0]),
+        eval: |a, s| standard_deviation(&a[0], s),
     },
     // The catalog names the sample and population forms separately; `stdev` is
     // our alias for the sample one.
     Function {
+        name: "stDevPop",
+        arity: Arity::Fixed(1),
+        eval: |a, s| population_deviation(&a[0], s),
+    },
+    Function {
+        name: "varPop",
+        arity: Arity::Fixed(1),
+        eval: |a, _| population_variance(&a[0]),
+    },
+    Function {
         name: "stDevSamp",
         arity: Arity::Fixed(1),
-        eval: |a, _| standard_deviation(&a[0]),
+        eval: |a, s| standard_deviation(&a[0], s),
     },
     Function {
         name: "det",
@@ -756,6 +963,51 @@ pub const FUNCTIONS: &[Function] = &[
         name: "tCdf",
         arity: Arity::Range(2, 3),
         eval: |a, _| student_probability(a),
+    },
+    Function {
+        name: "norm",
+        arity: Arity::Fixed(1),
+        eval: |a, s| norm_of(&a[0], s),
+    },
+    Function {
+        name: "rowAdd",
+        arity: Arity::Fixed(3),
+        eval: |a, _| row_add(a),
+    },
+    Function {
+        name: "mRow",
+        arity: Arity::Fixed(3),
+        eval: |a, _| m_row(a),
+    },
+    Function {
+        name: "mRowAdd",
+        arity: Arity::Fixed(4),
+        eval: |a, _| m_row_add(a),
+    },
+    Function {
+        name: "subMat",
+        arity: Arity::Range(1, 5),
+        eval: |a, _| sub_matrix(a),
+    },
+    Function {
+        name: "rowDim",
+        arity: Arity::Fixed(1),
+        eval: |a, _| dimension_of(&a[0], "rowDim", 0),
+    },
+    Function {
+        name: "colDim",
+        arity: Arity::Fixed(1),
+        eval: |a, _| dimension_of(&a[0], "colDim", 1),
+    },
+    Function {
+        name: "rowNorm",
+        arity: Arity::Fixed(1),
+        eval: |a, _| row_norm(&a[0]),
+    },
+    Function {
+        name: "rowSwap",
+        arity: Arity::Fixed(3),
+        eval: |a, _| row_swap(a),
     },
     Function {
         name: "sortA",
@@ -969,6 +1221,42 @@ fn as_exact_integer(value: &Number, name: &str) -> Result<num_bigint::BigInt, Ev
         .ok_or_else(|| EvalError::NotAWholeNumber(name.to_string()))
 }
 
+/// The largest argument `isPrime` will answer for: trial division up to its square
+/// root, which is a million steps at most.
+const LARGEST_PRIME_INPUT: i64 = 1_000_000_000_000;
+
+/// `isPrime(Number)`: measured, a **truth value** — `isPrime(2)` → `true`, while
+/// `isPrime(1)`, `isPrime(0)`, `isPrime(4)` and `isPrime(-7)` → `false`.
+///
+/// shortcut: a truth value rides in the symbolic slot as the name `true`/`false`,
+/// because `Number` has no boolean; upgrade when the logic functions arrive.
+fn is_prime(value: &Number) -> Result<Number, EvalError> {
+    let whole = as_exact_integer(value, "isPrime")?;
+    let number = whole
+        .to_i64()
+        .filter(|number| number.abs() <= LARGEST_PRIME_INPUT)
+        .ok_or(EvalError::DomainError)?;
+    let truth = if number < 2 {
+        false
+    } else if number % 2 == 0 {
+        number == 2
+    } else {
+        let mut divisor = 3i64;
+        let mut prime = true;
+        while divisor * divisor <= number {
+            if number % divisor == 0 {
+                prime = false;
+                break;
+            }
+            divisor += 2;
+        }
+        prime
+    };
+    Ok(Number::symbolic(Expr::Name(
+        if truth { "true" } else { "false" }.to_string(),
+    )))
+}
+
 fn greatest_common_divisor(args: &[Number]) -> Result<Number, EvalError> {
     let mut result = as_exact_integer(&args[0], "gcd")?;
     for argument in &args[1..] {
@@ -1004,16 +1292,43 @@ fn gamma_of(value: &Number) -> Result<Number, EvalError> {
 
 /// The sample variance, matching `stdev`'s convention.
 fn variance_of(value: &Number) -> Result<Number, EvalError> {
-    let items = as_list(value, "variance")?;
-    if items.len() < 2 {
+    variance_by(value, "varSamp", 1)
+}
+
+/// The variance with an explicit divisor: `n - 1` for the sample form, `n` for
+/// the population one. Measured: `varSamp({1,2,3,4})` → `5/3` and
+/// `varPop({1,2,3,4})` → `5/4`, so exact input gives an exact answer.
+fn variance_by(value: &Number, name: &str, drop: usize) -> Result<Number, EvalError> {
+    let items = as_list(value, name)?;
+    if items.len() <= drop {
         return Err(EvalError::Math(MathError::Domain));
+    }
+    if items.iter().all(Number::is_exact) {
+        let exact: Vec<BigRational> = items
+            .iter()
+            .filter_map(|item| match item {
+                Number::Exact(rational) => Some(rational.clone()),
+                _ => None,
+            })
+            .collect();
+        let count = BigRational::from_integer(BigInt::from(exact.len()));
+        let average = exact.iter().cloned().sum::<BigRational>() / &count;
+        let squares: BigRational = exact
+            .iter()
+            .map(|item| {
+                let difference = item - &average;
+                &difference * &difference
+            })
+            .sum();
+        let divisor = BigRational::from_integer(BigInt::from(items.len() - drop));
+        return Ok(Number::rational(squares / divisor));
     }
     let average = mean(value)?.to_f64();
     let sum: f64 = items
         .iter()
         .map(|item| (item.to_f64() - average).powi(2))
         .sum();
-    approximate(sum / (items.len() - 1) as f64)
+    approximate(sum / (items.len() - drop) as f64)
 }
 
 /// `poissonPdf(λ, k)`.
@@ -1356,6 +1671,322 @@ fn inverse_chi_square(args: &[Number]) -> Result<Number, EvalError> {
     approximate((low + high) / 2.0)
 }
 
+/// The five TVM solvers, on one convention measured on the device:
+/// `tvmPmt(360, 6, 200000, 0, 12, 12)` -> `-1199.1`. Cash that arrives is
+/// positive, cash that leaves is negative, and the payment falls at the end of
+/// each period unless `PmtAt` is 1. `[PpY]`, `[CpY]` and `[PmtAt]` default to
+/// 1, 1 and 0; when the two differ, `CpY` is folded into `PpY` first.
+fn period_rate(
+    args: &[Number],
+    nominal: usize,
+    optional: usize,
+) -> Result<(f64, f64, bool), EvalError> {
+    let ppy = args.get(optional).map_or(1.0, Number::to_f64);
+    let cpy = args.get(optional + 1).map_or(ppy, Number::to_f64);
+    let begin = args.get(optional + 2).map_or(0.0, Number::to_f64) != 0.0;
+    if ppy <= 0.0 || cpy <= 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let nominal = args[nominal].to_f64() / 100.0;
+    let rate = if (cpy - ppy).abs() < f64::EPSILON {
+        nominal / ppy
+    } else {
+        (1.0 + nominal / cpy).powf(cpy / ppy) - 1.0
+    };
+    Ok((rate, ppy, begin))
+}
+
+/// The annuity factor for a payment at the end (or, with `begin`, the start) of
+/// each period; zero when the rate is zero, where it degenerates to `periods`.
+fn annuity(periods: f64, rate: f64, begin: bool) -> f64 {
+    let factor = if rate == 0.0 {
+        periods
+    } else {
+        ((1.0 + rate).powf(periods) - 1.0) / rate
+    };
+    if begin {
+        factor * (1.0 + rate)
+    } else {
+        factor
+    }
+}
+
+/// `tvmPmt(N, I, PV, FV, [PpY], [CpY], [PmtAt])`
+fn tvm_payment(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 4 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let (periods, present, future) = (args[0].to_f64(), args[2].to_f64(), args[3].to_f64());
+    let (rate, _, begin) = period_rate(args, 1, 4)?;
+    if periods <= 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    if rate == 0.0 {
+        return approximate(-(present + future) / periods);
+    }
+    let growth = (1.0 + rate).powf(periods);
+    let payment = -(present * growth + future) / annuity(periods, rate, begin);
+    approximate(payment)
+}
+
+/// `tvmFV(N, I, PV, Pmt, …)`
+fn tvm_future(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 4 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let (periods, present, payment) = (args[0].to_f64(), args[2].to_f64(), args[3].to_f64());
+    let (rate, _, begin) = period_rate(args, 1, 4)?;
+    let growth = (1.0 + rate).powf(periods);
+    approximate(-(present * growth + payment * annuity(periods, rate, begin)))
+}
+
+/// `tvmPV(N, I, Pmt, FV, …)`
+fn tvm_present(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 4 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let (periods, payment, future) = (args[0].to_f64(), args[2].to_f64(), args[3].to_f64());
+    let (rate, _, begin) = period_rate(args, 1, 4)?;
+    let growth = (1.0 + rate).powf(periods);
+    approximate(-(future + payment * annuity(periods, rate, begin)) / growth)
+}
+
+/// `tvmN(I, PV, Pmt, FV, …)` — the payment is the first argument after `I`.
+fn tvm_periods(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 4 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let (present, payment, future) = (args[1].to_f64(), args[2].to_f64(), args[3].to_f64());
+    let (rate, _, _) = period_rate(args, 0, 4)?;
+    if rate <= 0.0 || payment == 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let share = payment / rate;
+    let ratio = (share - future) / (share + present);
+    if ratio <= 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    approximate(ratio.ln() / (1.0 + rate).ln())
+}
+
+/// `tvmI(N, PV, Pmt, FV, …)`, by bisection on the per-period rate; the answer is
+/// the nominal annual percentage, which is what the device reports.
+fn tvm_interest(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 4 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let periods = args[0].to_f64();
+    let (present, payment, future) = (args[1].to_f64(), args[2].to_f64(), args[3].to_f64());
+    let worth = |rate: f64| -> f64 {
+        present * (1.0 + rate).powf(periods) + payment * annuity(periods, rate, false) + future
+    };
+    let (mut low, mut high) = (-0.999_999, 1.0);
+    let mut low_value = worth(low);
+    if low_value.signum() == worth(high).signum() {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    for _ in 0..300 {
+        let middle = (low + high) / 2.0;
+        let middle_value = worth(middle);
+        if middle_value.signum() == low_value.signum() {
+            low = middle;
+            low_value = middle_value;
+        } else {
+            high = middle;
+        }
+    }
+    let ppy = args.get(4).map_or(1.0, Number::to_f64);
+    approximate((low + high) / 2.0 * ppy * 100.0)
+}
+
+/// `norm(Vector)` is the Euclidean length, `norm(Matrix)` the Frobenius norm —
+/// measured: `norm([3,4])` → `5`, `norm([1,2;3,4])` → `√30`, both exact.
+fn norm_of(value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+    let squares: Vec<Number> = match value {
+        Number::Matrix(matrix) => {
+            let mut flat = Vec::new();
+            for row in &matrix.rows {
+                for cell in row {
+                    flat.push(cell.mul(cell));
+                }
+            }
+            flat
+        }
+        other => as_list(other, "norm")?
+            .iter()
+            .map(|item| item.mul(item))
+            .collect(),
+    };
+    let sum = squares
+        .into_iter()
+        .fold(Number::integer(0), |total, square| total.add(&square));
+    square_root(&sum, settings)
+}
+
+/// `rowAdd(Matrix, rIndex1, rIndex2)`: row2 ← row1 + row2, in place. Measured:
+/// `rowAdd([1,2;3,4],1,2)` → `[1, 2; 4, 6]`.
+fn row_add(args: &[Number]) -> Result<Number, EvalError> {
+    let mut matrix = matrix_copy(&args[0], "rowAdd")?;
+    let (first, second) = row_indices(&args[1], &args[2], &matrix)?;
+    let added: Vec<Number> = matrix.rows[first]
+        .iter()
+        .zip(&matrix.rows[second])
+        .map(|(a, b)| a.add(b))
+        .collect();
+    matrix.rows[second] = added;
+    Ok(Number::Matrix(Box::new(matrix)))
+}
+
+/// `rowSwap(Matrix, rIndex1, rIndex2)`. Measured: `rowSwap([1,2;3,4],1,2)` →
+/// `[3, 4; 1, 2]`.
+fn row_swap(args: &[Number]) -> Result<Number, EvalError> {
+    let mut matrix = matrix_copy(&args[0], "rowSwap")?;
+    let (first, second) = row_indices(&args[1], &args[2], &matrix)?;
+    matrix.rows.swap(first, second);
+    Ok(Number::Matrix(Box::new(matrix)))
+}
+
+fn matrix_copy(value: &Number, name: &str) -> Result<study_calc_value::Matrix, EvalError> {
+    as_matrix(value, name).cloned()
+}
+
+/// `mRow(Expr, Matrix, Index)`: the row at that index scaled by the expression.
+/// Measured: `mRow(2,[1,2;3,4],1)` → `[2, 4; 3, 4]`.
+fn m_row(args: &[Number]) -> Result<Number, EvalError> {
+    let mut matrix = matrix_copy(&args[1], "mRow")?;
+    let index = row_index(&args[2], &matrix)?;
+    let factor = &args[0];
+    matrix.rows[index] = matrix.rows[index]
+        .iter()
+        .map(|cell| cell.mul(factor))
+        .collect();
+    Ok(Number::Matrix(Box::new(matrix)))
+}
+
+/// `mRowAdd(Expr, Matrix, i1, i2)`: measured, **row i2** becomes `i2 + Expr·i1` —
+/// `mRowAdd(2,[1,2;3,4],1,2)` → `[1, 2; 5, 8]`.
+fn m_row_add(args: &[Number]) -> Result<Number, EvalError> {
+    let mut matrix = matrix_copy(&args[1], "mRowAdd")?;
+    let (first, second) = row_indices(&args[2], &args[3], &matrix)?;
+    let source = matrix.rows[first].clone();
+    let added: Vec<Number> = matrix.rows[second]
+        .iter()
+        .zip(&source)
+        .map(|(row, source)| row.add(&source.mul(&args[0])))
+        .collect();
+    matrix.rows[second] = added;
+    Ok(Number::Matrix(Box::new(matrix)))
+}
+
+/// `subMat(Matrix, [startRow], [startCol], [endRow], [endCol])`: measured, the four
+/// are optional, positional, 1-based and inclusive. An end past the matrix is
+/// clamped — `subMat([1,2;3,4;5,6],2)` → `[3, 4; 5, 6]`, and
+/// `subMat([1,2,3;4,5,6],1,2,3)` → `[2, 3; 5, 6]`.
+fn sub_matrix(args: &[Number]) -> Result<Number, EvalError> {
+    let matrix = as_matrix(&args[0], "subMat")?;
+    let (rows, columns) = matrix.shape();
+    let start = |value: Option<&Number>, limit: usize| -> Result<usize, EvalError> {
+        match value {
+            None => Ok(1),
+            Some(value) => {
+                let position = index_from_one(value, "subMat")?;
+                if position > limit {
+                    return Err(EvalError::DomainError);
+                }
+                Ok(position)
+            }
+        }
+    };
+    let end = |value: Option<&Number>, limit: usize| -> Result<usize, EvalError> {
+        match value {
+            None => Ok(limit),
+            Some(value) => Ok(index_from_one(value, "subMat")?.min(limit)),
+        }
+    };
+    let start_row = start(args.get(1), rows)?;
+    let start_column = start(args.get(2), columns)?;
+    let end_row = end(args.get(3), rows)?;
+    let end_column = end(args.get(4), columns)?;
+    if start_row > end_row || start_column > end_column {
+        return Err(EvalError::DomainError);
+    }
+    let selected: Vec<Vec<Number>> = matrix.rows[start_row - 1..end_row]
+        .iter()
+        .map(|row| row[start_column - 1..end_column].to_vec())
+        .collect();
+    study_calc_value::Matrix::new(selected)
+        .map(|matrix| Number::Matrix(Box::new(matrix)))
+        .map_err(EvalError::Math)
+}
+
+/// `rowDim` is `0` and `colDim` is `1`: both answer the matrix's shape.
+fn dimension_of(value: &Number, name: &str, axis: usize) -> Result<Number, EvalError> {
+    let (rows, columns) = as_matrix(value, name)?.shape();
+    let dimension = if axis == 0 { rows } else { columns };
+    Ok(Number::integer(
+        i64::try_from(dimension).unwrap_or(i64::MAX),
+    ))
+}
+
+/// `rowNorm(Matrix)`: the largest row sum of absolute values. Measured:
+/// `rowNorm([1,-2;3,4])` → `7` and `rowNorm([1,2;-3,4])` → `7`.
+fn row_norm(value: &Number) -> Result<Number, EvalError> {
+    let matrix = as_matrix(value, "rowNorm")?;
+    let mut largest: Option<Number> = None;
+    for row in &matrix.rows {
+        let total = row
+            .iter()
+            .fold(Number::integer(0), |sum, cell| sum.add(&cell.abs()));
+        largest = Some(match largest {
+            Some(best) if best.to_f64() >= total.to_f64() => best,
+            _ => total,
+        });
+    }
+    largest.ok_or(EvalError::Math(MathError::Domain))
+}
+
+/// An index read from the entry, which the device numbers from one. Measured on
+/// `sum`: index 0 answers `"Error: Domain error"`.
+fn index_from_one(value: &Number, name: &str) -> Result<usize, EvalError> {
+    let whole = as_exact_integer(value, name)?
+        .to_usize()
+        .ok_or(EvalError::DomainError)?;
+    if whole == 0 {
+        return Err(EvalError::DomainError);
+    }
+    Ok(whole)
+}
+
+/// One row number, as a zero-based index that exists.
+fn row_index(value: &Number, matrix: &study_calc_value::Matrix) -> Result<usize, EvalError> {
+    let rows = matrix.rows.len();
+    let row = as_exact_integer(value, "row")?
+        .to_i32()
+        .ok_or(EvalError::Math(MathError::Domain))?;
+    if row < 1 || row as usize > rows {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    Ok(row as usize - 1)
+}
+
+/// The two row numbers, as zero-based indices that exist.
+fn row_indices(
+    first: &Number,
+    second: &Number,
+    matrix: &study_calc_value::Matrix,
+) -> Result<(usize, usize), EvalError> {
+    Ok((row_index(first, matrix)?, row_index(second, matrix)?))
+}
+
+/// The population variance: the same sum, divided by `n` rather than `n - 1`.
+fn population_variance(value: &Number) -> Result<Number, EvalError> {
+    variance_by(value, "varPop", 0)
+}
+
+fn population_deviation(value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+    square_root(&variance_by(value, "stDevPop", 0)?, settings)
+}
+
 /// `npv(rate, cash0, cash1, …)`: each flow discounted by its period.
 fn net_present_value(args: &[Number]) -> Result<Number, EvalError> {
     let rate = args[0].to_f64();
@@ -1538,20 +2169,52 @@ fn dimension(value: &Number) -> Result<Number, EvalError> {
     Ok(Number::integer(as_list(value, "dim")?.len() as i64))
 }
 
-fn total(value: &Number) -> Result<Number, EvalError> {
+fn total(args: &[Number]) -> Result<Number, EvalError> {
     let mut sum = Number::integer(0);
-    for item in as_list(value, "sum")? {
+    for item in list_slice(args, "sum")? {
         sum = sum.add(item);
     }
     Ok(sum)
 }
 
-fn product_of(value: &Number) -> Result<Number, EvalError> {
+fn product_of(args: &[Number]) -> Result<Number, EvalError> {
     let mut product = Number::integer(1);
-    for item in as_list(value, "product")? {
+    for item in list_slice(args, "product")? {
         product = product.mul(item);
     }
     Ok(product)
+}
+
+/// `sum(List [,Start [,End]])`: measured, the indices are **1-based and
+/// inclusive**, so `sum({1,2,3},2)` → `5`, `sum({1,2,3},2,3)` → `5`, and an index
+/// of 0 answers `"Error: Domain error"`.
+fn list_slice<'a>(args: &'a [Number], name: &str) -> Result<&'a [Number], EvalError> {
+    let items = as_list(&args[0], name)?;
+    let last = items.len();
+    let start = match args.get(1) {
+        Some(value) => index_from_one(value, name)?,
+        None => 1,
+    };
+    let end = match args.get(2) {
+        Some(value) => index_from_one(value, name)?,
+        None => last,
+    };
+    if start > end || end > last {
+        return Err(EvalError::DomainError);
+    }
+    Ok(&items[start - 1..end])
+}
+
+/// `cumSum(List)`: the running totals. Measured: `cumSum({1,2,3})` → `{1, 3, 6}`.
+fn cumulative_sum(value: &Number) -> Result<Number, EvalError> {
+    let items = as_list(value, "cumSum")?;
+    let mut running = Number::integer(0);
+    let mut totals = Vec::with_capacity(items.len());
+    for item in items {
+        running = running.add(item);
+        totals.push(running.clone());
+    }
+    Ok(Number::List(totals))
 }
 
 fn mean(value: &Number) -> Result<Number, EvalError> {
@@ -1559,7 +2222,7 @@ fn mean(value: &Number) -> Result<Number, EvalError> {
     if items.is_empty() {
         return Err(EvalError::Math(MathError::Domain));
     }
-    total(value)?
+    total(std::slice::from_ref(value))?
         .div(&Number::integer(items.len() as i64))
         .map_err(EvalError::Math)
 }
@@ -1580,20 +2243,10 @@ fn median(value: &Number) -> Result<Number, EvalError> {
 }
 
 /// The sample standard deviation, as the device's `stdev` reports it.
-fn standard_deviation(value: &Number) -> Result<Number, EvalError> {
-    let items = as_list(value, "stdev")?;
-    if items.len() < 2 {
-        return Err(EvalError::Math(MathError::Domain));
-    }
-    let average = mean(value)?.to_f64();
-    let sum: f64 = items
-        .iter()
-        .map(|item| {
-            let difference = item.to_f64() - average;
-            difference * difference
-        })
-        .sum();
-    approximate((sum / (items.len() - 1) as f64).sqrt())
+fn standard_deviation(value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+    // Measured: the device prints `√15/3`, so the root is taken of the exact
+    // variance rather than of a float.
+    square_root(&variance_by(value, "stdev", 1)?, settings)
 }
 
 fn extreme(args: &[Number], highest: bool) -> Result<Number, EvalError> {
@@ -1638,15 +2291,20 @@ fn square_root(value: &Number, settings: &Settings) -> Result<Number, EvalError>
             {
                 return Ok(Number::rational(BigRational::new(numerator, denominator)));
             }
+            // Q2: `√(a/b)` is `(s/b)·√m`, and the device rationalises the
+            // denominator, so `√(5/3)` is `√15 / 3` rather than `√(5/3)`.
             // Measured: the device keeps `√2` in Auto and Exact, and prints a
             // decimal only in Approximate mode.
             Ok(match settings.mode {
                 NumberMode::Approximate => {
                     Number::approx(rational.to_f64().unwrap_or(f64::NAN).sqrt())
                 }
-                NumberMode::Auto | NumberMode::Exact => {
-                    Number::symbolic(Expr::square_root(value.to_expr()))
-                }
+                NumberMode::Auto | NumberMode::Exact => match radical_of(rational) {
+                    Some(expression) => Number::symbolic(expression),
+                    // A radicand too large to factor, or one whose root is
+                    // rational (answered above): keep the plain radical.
+                    None => Number::symbolic(Expr::square_root(value.to_expr())),
+                },
             })
         }
     }
@@ -1701,7 +2359,7 @@ fn trig(which: Trig, value: &Number, settings: &Settings) -> Result<Number, Eval
             AngleUnit::Radian => None,
         };
         if let Some(degrees) = degrees {
-            if let Some(answered) = exact_degrees(which, &degrees) {
+            if let Some(answered) = exact_degrees(which, &degrees, settings) {
                 return answered;
             }
         }
@@ -1729,35 +2387,162 @@ fn to_radians(value: f64, angle: AngleUnit) -> f64 {
 
 /// The exact results for whole degrees, where the device returns a rational
 /// instead of a decimal. `Some(Err(..))` means the device answers `undef`.
-fn exact_degrees(function: Trig, degrees: &BigRational) -> Option<Result<Number, EvalError>> {
+fn exact_degrees(
+    function: Trig,
+    degrees: &BigRational,
+    settings: &Settings,
+) -> Option<Result<Number, EvalError>> {
     if !degrees.is_integer() {
         return None;
     }
     let whole = degrees.numer().to_i32()?.rem_euclid(360);
-    // A tangent pole is undefined, not a huge number.
-    if function == Trig::Tan && (whole == 90 || whole == 270) {
-        return Some(Err(EvalError::Math(MathError::Domain)));
+    let exact = match function {
+        Trig::Sin => sin_table(whole),
+        // Cos needs no table of its own: `cos x` is `sin(x + 90°)`.
+        Trig::Cos => sin_table(whole + 90),
+        Trig::Tan => tan_table(whole),
+    }?;
+    match exact {
+        ExactAngle::Undefined => Some(Err(EvalError::Math(MathError::Domain))),
+        ExactAngle::Rational(numerator, denominator) => {
+            Some(Ok(Number::exact(numerator, denominator)))
+        }
+        // Measured: Auto and Exact keep the radical; Approximate answers a
+        // decimal, which is the float path this falls through to.
+        ExactAngle::Surd(..) if matches!(settings.mode, NumberMode::Approximate) => None,
+        ExactAngle::Surd(terms, divisor) => {
+            let expression = radical_expression(&terms)?;
+            Some(Ok(Number::symbolic(over(expression, divisor))))
+        }
     }
-    let (numerator, denominator) = match (function, whole) {
-        (Trig::Sin, 0 | 180) => (0, 1),
-        (Trig::Sin, 30 | 150) => (1, 2),
-        (Trig::Sin, 210 | 330) => (-1, 2),
-        (Trig::Sin, 90) => (1, 1),
-        (Trig::Sin, 270) => (-1, 1),
-        (Trig::Cos, 0) => (1, 1),
-        (Trig::Cos, 60 | 300) => (1, 2),
-        (Trig::Cos, 120 | 240) => (-1, 2),
-        (Trig::Cos, 90 | 270) => (0, 1),
-        (Trig::Cos, 180) => (-1, 1),
-        (Trig::Tan, 0 | 180) => (0, 1),
-        (Trig::Tan, 45 | 225) => (1, 1),
-        (Trig::Tan, 135 | 315) => (-1, 1),
+}
+
+/// An exact value at a multiple of fifteen degrees, before it becomes a `Number`.
+#[derive(Clone, PartialEq, Eq)]
+enum ExactAngle {
+    /// `numerator/denominator`, which is what the device prints for 0°, 30° …
+    Rational(i64, i64),
+    /// `(c1√m1 + c2√m2 …)/divisor`; a term with `m = 1` is the plain rational
+    /// part, which is how `tan 15° = 2 − √3` is written.
+    Surd(Vec<(i64, i64)>, i64),
+    /// A pole: `tan 90°` is `undef`.
+    Undefined,
+}
+
+impl ExactAngle {
+    /// The same angle in the other half-turn, where the sign flips.
+    fn scaled(self, sign: i64) -> Self {
+        match self {
+            ExactAngle::Rational(numerator, denominator) => {
+                ExactAngle::Rational(numerator * sign, denominator)
+            }
+            ExactAngle::Surd(terms, divisor) => ExactAngle::Surd(
+                terms
+                    .into_iter()
+                    .map(|(coefficient, radicand)| (coefficient * sign, radicand))
+                    .collect(),
+                divisor,
+            ),
+            ExactAngle::Undefined => ExactAngle::Undefined,
+        }
+    }
+}
+
+/// `sin` at every multiple of fifteen degrees (Q4), reduced to the first
+/// quadrant and signed by quadrant.
+fn sin_table(whole: i32) -> Option<ExactAngle> {
+    let angle = whole.rem_euclid(360);
+    if angle % 15 != 0 {
+        return None;
+    }
+    let (reference, negative) = match angle {
+        0..=90 => (angle, false),
+        91..=180 => (180 - angle, false),
+        181..=270 => (angle - 180, true),
+        _ => (360 - angle, true),
+    };
+    let sign = if negative { -1 } else { 1 };
+    let value = match reference {
+        0 => ExactAngle::Rational(0, 1),
+        15 => ExactAngle::Surd(vec![(1, 6), (-1, 2)], 4),
+        30 => ExactAngle::Rational(1, 2),
+        45 => ExactAngle::Surd(vec![(1, 2)], 2),
+        60 => ExactAngle::Surd(vec![(1, 3)], 2),
+        75 => ExactAngle::Surd(vec![(1, 6), (1, 2)], 4),
+        90 => ExactAngle::Rational(1, 1),
         _ => return None,
     };
-    Some(Ok(Number::exact(
-        i64::from(numerator),
-        i64::from(denominator),
-    )))
+    Some(value.scaled(sign))
+}
+
+/// `tan` at every multiple of fifteen degrees: period 180°, and `tan(180 − x)`
+/// is `−tan x`.
+fn tan_table(whole: i32) -> Option<ExactAngle> {
+    let angle = whole.rem_euclid(180);
+    if whole.rem_euclid(360) % 15 != 0 {
+        return None;
+    }
+    let (reference, negative) = if angle <= 90 {
+        (angle, false)
+    } else {
+        (180 - angle, true)
+    };
+    let sign = if negative { -1 } else { 1 };
+    let value = match reference {
+        0 => ExactAngle::Rational(0, 1),
+        15 => ExactAngle::Surd(vec![(2, 1), (-1, 3)], 1),
+        30 => ExactAngle::Surd(vec![(1, 3)], 3),
+        45 => ExactAngle::Rational(1, 1),
+        60 => ExactAngle::Surd(vec![(1, 3)], 1),
+        75 => ExactAngle::Surd(vec![(2, 1), (1, 3)], 1),
+        90 => ExactAngle::Undefined,
+        _ => return None,
+    };
+    Some(value.scaled(sign))
+}
+
+/// The expression for `c1√m1 + c2√m2 …`, with a term of `m = 1` written plainly.
+fn radical_expression(terms: &[(i64, i64)]) -> Option<Expr> {
+    let mut built: Option<Expr> = None;
+    for &(coefficient, radicand) in terms.iter().filter(|(coefficient, _)| *coefficient != 0) {
+        let magnitude = coefficient.abs();
+        let positive = if radicand == 1 {
+            Expr::integer(magnitude)
+        } else {
+            let root = Expr::nth_root(2, Expr::integer(radicand));
+            if magnitude == 1 {
+                root
+            } else {
+                Expr::Bin(
+                    BinOp::Mul,
+                    Box::new(Expr::integer(magnitude)),
+                    Box::new(root),
+                )
+            }
+        };
+        built = Some(match built {
+            None if coefficient < 0 => Expr::Neg(Box::new(positive)),
+            None => positive,
+            Some(accumulated) if coefficient < 0 => {
+                Expr::Bin(BinOp::Sub, Box::new(accumulated), Box::new(positive))
+            }
+            Some(accumulated) => Expr::Bin(BinOp::Add, Box::new(accumulated), Box::new(positive)),
+        });
+    }
+    built
+}
+
+/// `expression / divisor`, or the expression alone when the divisor is one.
+fn over(expression: Expr, divisor: i64) -> Expr {
+    if divisor == 1 {
+        expression
+    } else {
+        Expr::Bin(
+            BinOp::Div,
+            Box::new(expression),
+            Box::new(Expr::integer(divisor)),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1817,9 +2602,34 @@ mod tests {
     }
 
     #[test]
+    fn every_multiple_of_fifteen_degrees_is_exact() {
+        // Q4: the device answers `√2/2` for 45°, so the table is every multiple
+        // of fifteen, with the sign following the quadrant.
+        let settings = Settings::degrees();
+        assert_eq!(shown("sin(45)", &settings), "√2 / 2");
+        assert_eq!(shown("sin(15)", &settings), "(√6 - √2) / 4");
+        assert_eq!(shown("cos(15)", &settings), "(√6 + √2) / 4");
+        assert_eq!(shown("tan(15)", &settings), "2 - √3");
+        assert_eq!(shown("sin(75)", &settings), "(√6 + √2) / 4");
+        assert_eq!(shown("tan(75)", &settings), "2 + √3");
+        assert_eq!(shown("tan(30)", &settings), "√3 / 3");
+        assert_eq!(shown("cos(330)", &settings), "√3 / 2");
+        assert_eq!(shown("sin(195)", &settings), "(-√6 + √2) / 4");
+        assert_eq!(shown("tan(105)", &settings), "-2 - √3");
+        // A pole is still undef, and a gradian multiple of fifteen degrees too.
+        assert_eq!(
+            evaluate_str("tan(90)", &settings),
+            Err(EvalError::Math(MathError::Domain))
+        );
+        let gradians = Settings::gradians();
+        assert_eq!(shown("sin(100)", &gradians), "1");
+    }
+
+    #[test]
     fn other_angles_fall_back_to_decimals() {
         let settings = Settings::degrees();
-        assert_eq!(shown("sin(45)", &settings), "0.707106781187");
+        assert_eq!(shown("sin(22.5)", &settings), "0.382683432365");
+        assert_eq!(shown("sin(7)", &settings), "0.121869343405");
     }
 
     #[test]
@@ -1832,6 +2642,80 @@ mod tests {
             evaluate_str("sqrt(-1)", &settings).unwrap_err().to_string(),
             "\"Error: Non-real result\""
         );
+    }
+
+    #[test]
+    fn rational_powers_are_exact_for_perfect_roots_and_symbolic_otherwise() {
+        let settings = Settings::default();
+        // Measured on the device: exact, with no approximate dot.
+        assert_eq!(shown("8^(1/3)", &settings), "2");
+        assert_eq!(shown("8^(2/3)", &settings), "4");
+        assert_eq!(shown("8^(-1/3)", &settings), "1/2");
+        assert_eq!(shown("(-8)^(1/3)", &settings), "-2");
+        // Q3: the device prints `2^(1/3)` as a power; we print the keypad's
+        // radical glyph on purpose. What matters here is that it stays symbolic.
+        assert_eq!(shown("2^(1/3)", &settings), "∛2");
+        assert_eq!(shown("2^(1/4)", &settings), "∜2");
+        assert_eq!(shown("2^(1/5)", &settings), "⁵√2");
+        assert_eq!(shown("2^(1/3)+1", &settings), "∛2 + 1");
+        // Q3: the glyphs are typeable and evaluate like the power they stand for.
+        assert_eq!(shown("∛8", &settings), "2");
+        assert_eq!(shown("∜16", &settings), "2");
+        assert_eq!(shown("⁵√32", &settings), "2");
+        assert_eq!(shown("∛(-8)", &settings), "-2");
+        assert_eq!(shown("∛2", &settings), "∛2");
+        assert_eq!(shown("∛8+1", &settings), "3");
+        // A degree has to be a whole number of at least two.
+        assert_eq!(
+            evaluate_str("nthRoot(1, 8)", &settings),
+            Err(EvalError::Math(MathError::Domain))
+        );
+        // A zero base still refuses a negative exponent instead of panicking.
+        assert_eq!(
+            evaluate_str("0^(-1/3)", &settings),
+            Err(EvalError::Math(MathError::DivisionByZero))
+        );
+    }
+
+    #[test]
+    fn the_device_helpers_keep_their_measured_conventions() {
+        let settings = Settings::default();
+        // Measured: a truth value, not `1`/`0`.
+        assert_eq!(shown("isPrime(2)", &settings), "true");
+        assert_eq!(shown("isPrime(1)", &settings), "false");
+        assert_eq!(shown("isPrime(-7)", &settings), "false");
+        // Measured: 1-based and inclusive, and 0 is an argument error.
+        assert_eq!(shown("sum({1,2,3},2)", &settings), "5");
+        assert_eq!(shown("sum({1,2,3},2,3)", &settings), "5");
+        assert_eq!(shown("product({1,2,3},2)", &settings), "6");
+        assert_eq!(shown("cumSum({1,2,3})", &settings), "{1, 3, 6}");
+        assert_eq!(
+            evaluate_str("sum({1,2,3},0,2)", &settings)
+                .unwrap_err()
+                .to_string(),
+            "\"Error: Domain error\""
+        );
+        // Measured: `mRowAdd` changes its **second** index.
+        assert_eq!(shown("mRow(2,[1,2;3,4],1)", &settings), "[2, 4; 3, 4]");
+        assert_eq!(shown("mRowAdd(2,[1,2;3,4],1,2)", &settings), "[1, 2; 5, 8]");
+        assert_eq!(
+            shown("subMat([1,2,3;4,5,6],1,2,3)", &settings),
+            "[2, 3; 5, 6]"
+        );
+        assert_eq!(shown("rowNorm([1,-2;3,4])", &settings), "7");
+        // Past the trial-division bound we decline instead of guessing.
+        assert_eq!(
+            evaluate_str("isPrime(1000000000039)", &settings)
+                .unwrap_err()
+                .to_string(),
+            "\"Error: Domain error\""
+        );
+        // A row past the matrix is an error, never a panic.
+        assert!(evaluate_str("mRow(2,[1,2;3,4],3)", &settings).is_err());
+        // A truth value has no decimal form, so Approximate keeps it as it is.
+        let approximate = Settings::approximate();
+        assert_eq!(shown("isPrime(2)", &approximate), "true");
+        assert_eq!(shown("isPrime(9)", &approximate), "false");
     }
 
     #[test]
@@ -2021,14 +2905,48 @@ mod tests {
     }
 
     #[test]
+    fn the_tvm_solvers_share_one_convention_and_invert_each_other() {
+        // Measured: tvmPmt(360, 6, 200000, 0, 12, 12) is -1199.1 on the device at
+        // Float6 -- cash that arrives is positive, so the payment is negative.
+        let float6 = Settings {
+            float: FloatMode::Float(6),
+            ..Settings::default()
+        };
+        assert_eq!(
+            shown("tvmPmt(360, 6, 200000, 0, 12, 12)", &float6),
+            "-1199.1"
+        );
+        assert_eq!(
+            shown("tvmPmt(360, 6, -200000, 0, 12, 12)", &float6),
+            "1199.1"
+        );
+
+        // Each solver undoes the payment it was given.
+        let twelve = Settings::default();
+        let payment = evaluate_str("tvmPmt(360, 6, 200000, 0, 12, 12)", &twelve)
+            .expect("a payment")
+            .to_f64();
+        let close = |input: &str, want: f64| {
+            let got = evaluate_str(input, &twelve).expect("a value").to_f64();
+            assert!((got - want).abs() < 1e-6, "{input} -> {got}, wanted {want}");
+        };
+        close(&format!("tvmN(6, 200000, {payment}, 0, 12)"), 360.0);
+        close(&format!("tvmI(360, 200000, {payment}, 0, 12)"), 6.0);
+        close(&format!("tvmPV(360, 6, {payment}, 0, 12)"), 200_000.0);
+        close(&format!("tvmFV(360, 6, 200000, {payment}, 12)"), 0.0);
+    }
+
+    #[test]
     fn every_function_is_named_in_the_coverage_matrix() {
         // The P2 gate says nothing may be silently missing: the matrix must name
         // every registered function.
         let matrix = include_str!("../../../docs/spec/functions.md");
+        // A bare substring is not enough: "regularized gamma" in prose once hid
+        // `gamma` having no row of its own. The row form is the backticked name.
         let missing: Vec<&str> = FUNCTIONS
             .iter()
             .map(|entry| entry.name)
-            .filter(|name| !matrix.contains(name))
+            .filter(|name| !matrix.contains(&format!("`{name}`")))
             .collect();
         assert!(
             missing.is_empty(),
@@ -2071,7 +2989,7 @@ mod tests {
             shown("stdev({1,2,3,4})", &settings)
         );
         assert_eq!(shown("SortA({3,1,2})", &settings), "{1, 2, 3}");
-        assert_eq!(shown("varSamp({1,2,3,4})", &settings), "1.66666666667");
+        assert_eq!(shown("varSamp({1,2,3,4})", &settings), "5/3");
         assert_eq!(
             shown("invt(0.975, 10)", &settings),
             shown("invT(0.975, 10)", &settings)
@@ -2142,19 +3060,20 @@ mod tests {
     fn units_convert_by_dimension() {
         let settings = Settings::default();
         // A unit is a value; arithmetic combines and converts it.
-        assert_eq!(shown("10_m", &settings), "10_m");
-        assert_eq!(shown("10_m + 5_m", &settings), "15_m");
+        // Measured: the device separates the number from its unit with `·`.
+        assert_eq!(shown("10_m", &settings), "10·_m");
+        assert_eq!(shown("10_m + 5_m", &settings), "15·_m");
         // The answer is in the left operand's unit, as the device converts.
-        assert_eq!(shown("10_ft + 1_m", &settings), "13.280839895_ft");
-        assert_eq!(shown("1_m + 10_ft", &settings), "4.048_m");
-        assert_eq!(shown("10_m - 2_m", &settings), "8_m");
-        assert_eq!(shown("2_m * 3_s", &settings), "6_m*s");
+        assert_eq!(shown("10_ft + 1_m", &settings), "13.280839895·_ft");
+        assert_eq!(shown("1_m + 10_ft", &settings), "4.048·_m");
+        assert_eq!(shown("10_m - 2_m", &settings), "8·_m");
+        assert_eq!(shown("2_m * 3_s", &settings), "6·_m·_s");
         // Implied multiplication binds with `/` left to right, as measured, so a
         // compound divisor needs its parentheses.
-        assert_eq!(shown("10_m / (2_s)", &settings), "5_m*s^-1");
-        assert_eq!(shown("1_h", &settings), "1_h");
+        assert_eq!(shown("10_m / (2_s)", &settings), "5·_m/_s");
+        assert_eq!(shown("1_hr", &settings), "1·_hr");
         // An hour is 60 minutes exactly, but the conversion goes through a float.
-        assert_eq!(shown("60_min + 1_h", &settings), "120._min");
+        assert_eq!(shown("60_min + 1_hr", &settings), "120.·_min");
         // Unlike dimensions are refused rather than silently added.
         assert!(evaluate_str("1_m + 1_s", &settings).is_err());
         assert!(matches!(
@@ -2174,7 +3093,8 @@ mod tests {
         assert_eq!(shown("median({1,2,9})", &settings), "2");
         assert_eq!(shown("median({1,2,3,4})", &settings), "5/2");
         assert_eq!(shown("{1,2}+{3,4}", &settings), "{4, 6}");
-        assert_eq!(shown("stdev({1,2,3,4})", &settings), "1.29099444874");
+        // Measured: the sample deviation is `√15/3`, a radical, not a decimal.
+        assert_eq!(shown("stdev({1,2,3,4})", &settings), "√15 / 3");
         assert!(matches!(
             evaluate_str("sum(3)", &settings),
             Err(EvalError::NotAList(_))

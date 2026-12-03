@@ -13,6 +13,12 @@ error = "undef"
 input = "1/(2-2)"
 error = "undef"
 
+# Measured: an out-of-range index answers an *argument* error, which the device
+# words differently from the `undef` it prints for `1/0`.
+[[case]]
+input = "sum({1,2,3},0,2)"
+error = "Domain error"
+
 [[case]]
 input = "sqrt(-1)"
 error = "Non-real result"

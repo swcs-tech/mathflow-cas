@@ -140,6 +140,7 @@ keeps the dot when the argument was approximate.
 | `round(1.23456789)` | `1.23457` | six significant digits, so `Float n` is the digit count |
 | `round(2)` | `2.` | even an exact integer comes back approximate |
 | `round(2.5, 0)` | `3.` | given digits, it rounds to that many decimals, half away from zero |
+| `round(-2.5, 0)` | `-3.` | the negative half settles it: **away from zero**, not toward +∞ (which would give `-2`) |
 | `floor(1.2)` | `1.` | rounds, keeps the dot |
 | `ceiling(1.2)` | `2.` | same |
 | `ceiling(-1.2)` | `-1.` | toward positive infinity |
@@ -148,6 +149,106 @@ keeps the dot when the argument was approximate.
 
 So exactness follows the *input*, except for the one-argument `round`, which is a
 display operation and always approximate. Our engine matches all ten.
+
+## Finance, statistics, matrices: exact where the input is
+
+Same session, same defaults. Two rules came out of it: the device returns **exact**
+answers for exact input well beyond arithmetic, and the TVM solvers use one sign
+convention.
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `tvmPmt(360, 6, 200000, 0, 12, 12)` | `-1199.1` | cash that arrives is positive, so a payment is negative |
+| `tvmPmt(360, 6, -200000, 0, 12, 12)` | `1199.1` | the sign follows `PV` |
+| `varSamp({1,2,3,4})` | `5/3` | exact fraction |
+| `varPop({1,2,3,4})` | `5/4` | population divisor |
+| `stDevSamp({1,2,3,4})` | `√15/3` | a radical, rationalised |
+| `stDevPop({1,2,3,4})` | `√5/2` | same |
+| `norm([3,4])` | `5` | vector 2-norm, exact |
+| `norm([1,2;3,4])` | `√30` | matrix norm is Frobenius, exact |
+| `rowAdd([1,2;3,4],1,2)` | `[1 2; 4 6]` | row2 ← row1 + row2; row1 untouched |
+| `rowSwap([1,2;3,4],1,2)` | `[3 4; 1 2]` | |
+| `5!` | `120` | factorial is the postfix operator |
+| `_c` | `2.99792E8 · _m/_s` | the constant's name is `_c`, and it carries units |
+
+Four things it refuses, which are as much a measurement as the answers:
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `SortA({3,1,2})` | `"Error: Argument must be a variable name."` | `SortA`/`SortD` take a *list variable*, not a literal |
+| `SortD({3,1,2})` | same | |
+| `[1,2;3,4]^T` | `"Error: Invalid data type"` | transpose is not typed as `^T`; it needs the keyboard's `T` glyph |
+
+We match the TVM signs, `norm` (both forms, exactly), `rowAdd`, `rowSwap`,
+`varSamp`, `varPop` and `5!` is still open. We do **not** yet match `stDevSamp` and
+`stDevPop`, which we print as decimals rather than as the device's rationalised
+radicals (`√15/3`, `√5/2`) — the variance underneath is already exact, so the gap is
+in taking the root symbolically. `SortA`/`SortD` over a literal is a real divergence:
+we sort, the device refuses.
+
+## Constants, units, eigenvalues, and the bare-list regression form
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `_c` | `2.99792E8 · _m/_s` | the typed name is `_c` |
+| `_g` | `9.80665 · _m/_s²` | |
+| `_h` | `6.62607E-34 · _kg·_m²/_s` | |
+| `_G` | not typed in this session | still open |
+| `1_m▶_ft` | `3.28084 · _ft` | conversion is the `▶` operator and it **pastes**, so it is typeable text |
+| `3_m+2_ft` | `3.6096 · _m` | the left operand's unit wins, which is what we do |
+| `eigVl([1,2;3,4])` | `{-0.372281, 5.37228}` | eigenvalues as a **list**, decimals |
+| `eigVc([1,2;3,4])` | `[-0.824565 -0.415974; 0.565767 -0.909377]` | vectors as matrix **columns**, decimals |
+| `approx((5+sqrt(33))/2)` | `5.37228` | the `eigVl` digits are exactly `(5±√33)/2`, printed to 6 significant digits |
+| `approx((5-sqrt(33))/2)` | `-0.372281` | same, and note the list is **ascending** |
+| `eigVl([1,1;0,2])` | `{1., 2.}` | integer eigenvalues still carry the approximate dot: the list is never exact |
+| `eigVc([1,1;0,2])` | `[1. 0.707107; 0. 0.707107]` | integer eigenvectors `(1,0)`,`(1,1)` come back **unit-normalised**, hence irrational |
+| `eigVl([1,1;0,1])` | `{1., 1.}` | defective matrix: repeated eigenvalue, **no error** |
+| `eigVc([1,1;0,1])` | `[1. -1.; 0. 1.E-15]` | second column is the *same* eigenvector plus `10⁻¹⁵` of noise — not a basis, not an error |
+| `eigVl([0,-1;1,0])` | `"Error: Non-real result"` | complex spectra are **refused** in real mode |
+| `LinRegMx {1,2,3},{3,5,7}` | `Done` | the bare-list form **stores** into stat variables, it does not return numbers |
+| `SinReg {…},{…}` | `Done` | same |
+| `stat.b` | `stat.b` | echoed, so the stored names are not `stat.b` — unmeasured |
+| `8^(1/3)` | `2` | exact, no dot: a perfect q-th root of an exact base is exact |
+| `8^(2/3)` | `4` | same |
+| `2^(1/3)` | `2^(1/3)` | not a perfect root, so it stays **symbolic** — a power with a stacked fraction, not `∛2` |
+| `(-8)^(1/3)` | `-2` | a negative base with an odd denominator takes the **real** root |
+| `(-8)^(1/2)` | `"Error: Non-real result"` | confirmed again |
+| `stDevSamp({1,2,3,4})` | `√15/3` | the root of the exact variance, rationalised — **Q2's normal form is what makes this match** |
+| `stDevPop({1,2,3,4})` | `√5/2` | same |
+| `sin(15)` | `(√6−√2)/4` | every multiple of fifteen degrees is exact (Q4) |
+| `sin(45)` | `√2/2` | the device's own answer; the numeric fallback we used to record here was a gap |
+
+## Lists, matrices, primes, and the optional arguments
+
+One session, default settings. What it settled, all of it now implemented:
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `isPrime(2)` | `true` | a **truth value**, not `1` |
+| `isPrime(1)` `isPrime(0)` `isPrime(-7)` `isPrime(4)` | `false` | one is not prime, and negatives never are |
+| `mRow(2,[1,2;3,4],1)` | `[2 4; 3 4]` | the scalar is **first**, and the index is 1-based |
+| `mRowAdd(2,[1,2;3,4],1,2)` | `[1 2; 5 8]` | **row 2** becomes `row2 + 2·row1`, so the second index is the row that changes |
+| `subMat([1,2,3;4,5,6;7,8,9],2,2)` | `[5 6; 8 9]` | startRow, startCol, then the rest of the matrix |
+| `subMat([1,2,3;4,5,6],1,2,3)` | `[2 3; 5 6]` | the third number is **endRow**, and an end past the matrix is clamped |
+| `subMat([1,2;3,4;5,6],2)` | `[3 4; 5 6]` | a lone startRow means rows 2..end, not one row |
+| `rowDim([1,2;3,4])` `colDim([1,2;3,4])` | `2`, `2` | one number each |
+| `rowNorm([1,-2;3,4])` | `7` | the **largest row sum of absolute values** (3 vs 7), not the largest entry |
+| `cumSum({1,2,3})` | `{1, 3, 6}` | running totals; the catalog also carries `cumulativeSum` |
+| `sum({1,2,3},2)` | `5` | a start index means "from there to the end" |
+| `sum({1,2,3},2,3)` | `5` | **1-based and inclusive** |
+| `sum({1,2,3},0,2)` | `"Error: Domain error"` | an index of 0 is an **argument** error, worded differently from the `undef` of `1/0` |
+| `product({1,2,3},2)` | `6` | same optional slice |
+| `seq(k^2,k,1,5,2)` | `{1, 9, 25}` | the fifth argument is the **step** |
+| `lim(sin(x)/x,x,0,-1)` | `1` | the entry line prints `lim(x→0⁻)`; the fourth argument is the side |
+
+The one wording worth keeping: the device has **two** failure styles. A division by
+zero is a *value*, `undef`; an argument outside its domain is `"Error: Domain error"`.
+Our engine had only the first, so `EvalError::DomainError` is new and the index
+checks use it.
+
+The bare-list distinction is the important one for our regression family: with
+parentheses the call returns a value, without them it computes and stores. We
+implement only the value form.
 
 ## Inverse trigonometry has no short name
 

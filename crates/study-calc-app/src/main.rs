@@ -186,6 +186,8 @@ fn run_cas(
             variable,
             bounds: None,
             point: None,
+            step: None,
+            direction: None,
         };
         match system.run(request) {
             Ok(Answer::Value(value)) => println!("{}", format(&value, settings)),
@@ -250,27 +252,54 @@ fn show(input: &str, settings: &Settings) -> bool {
     // has an `=` our entry grammar does not read.
     if let (Some((command, body)), Ok(mut system)) = (cas_entry(input), Giac::discover()) {
         let arguments = split_arguments(body);
-        // `lim(f, x, a)` takes a point; the others take bounds.
-        let (text, variable, bounds, point) = match (command.takes_variable(), arguments.len()) {
-            (true, 4) => (
-                arguments[0],
-                Some(arguments[1]),
-                Some((arguments[2], arguments[3])),
-                None,
-            ),
-            (true, 3) if command == Command::Limit => {
-                (arguments[0], Some(arguments[1]), None, Some(arguments[2]))
-            }
-            (true, 2..=3) => (arguments[0], Some(arguments[1]), None, None),
-            (true, _) => (body.trim(), Some("x"), None, None),
-            (false, _) => (body.trim(), None, None, None),
-        };
+        // `lim(f, x, a[, dir])` takes a point and a side; `seq` takes a step; the
+        // others take bounds.
+        let (text, variable, bounds, point, step, direction) =
+            match (command.takes_variable(), arguments.len()) {
+                (true, 5) => (
+                    arguments[0],
+                    Some(arguments[1]),
+                    Some((arguments[2], arguments[3])),
+                    None,
+                    Some(arguments[4]),
+                    None,
+                ),
+                (true, 4) if command == Command::Limit => (
+                    arguments[0],
+                    Some(arguments[1]),
+                    None,
+                    Some(arguments[2]),
+                    None,
+                    Some(arguments[3]),
+                ),
+                (true, 4) => (
+                    arguments[0],
+                    Some(arguments[1]),
+                    Some((arguments[2], arguments[3])),
+                    None,
+                    None,
+                    None,
+                ),
+                (true, 3) if command == Command::Limit => (
+                    arguments[0],
+                    Some(arguments[1]),
+                    None,
+                    Some(arguments[2]),
+                    None,
+                    None,
+                ),
+                (true, 2..=3) => (arguments[0], Some(arguments[1]), None, None, None, None),
+                (true, _) => (body.trim(), Some("x"), None, None, None, None),
+                (false, _) => (body.trim(), None, None, None, None, None),
+            };
         let answer = system.run(Request {
             command,
             input: text,
             variable,
             bounds,
             point,
+            step,
+            direction,
         });
         return match answer {
             Ok(Answer::Value(value)) => {

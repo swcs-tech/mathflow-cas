@@ -20,7 +20,7 @@ locale. Re-capture after an OS change; the numbers below are tied to this build.
 | 465 | named entries in the catalog |
 | 308 | of those carry a real `name(…)` signature |
 | 157 | are menu captions or bare-list forms (`SinReg X, Y […]`, `SortA ListName1`) |
-| 75 | names this library implements |
+| 82 | names this library implements |
 | 408 | documented names still unimplemented |
 
 The 408 are not all P2 holes: the list includes every unit and conversion
@@ -75,6 +75,7 @@ name — so the fix cannot regress an existing fixture.
 | `seq` | `seq(Expr, Var, Low, High [,Step])` | matches |
 | `det` `rref` | `det(squareMatrix [,Tol])`, `rref(Matrix [,Tol])` | ours take one argument |
 | `median` `mean` | `median(List [,freqList])`, `mean(List [,freqList])` | no frequency list |
+| `nthRoot` | — **not in the catalog** | ours alone: the call the glyphs `∛` `∜` `ⁿ√` parse to, because the device has glyphs and no name. Both `∛8` and `nthRoot(3, 8)` reach it, so a printed radical round-trips |
 
 ## Naming rules worth keeping
 
