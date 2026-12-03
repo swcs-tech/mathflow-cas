@@ -21,7 +21,10 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive};
 use study_calc_cas::{Answer, Cas, Command, Request};
 use study_calc_parse::{parse, BinOp, Expr};
-use study_calc_value::{AngleUnit, ComplexFormat, MathError, Number, NumberMode, Settings};
+use study_calc_value::{
+    AngleUnit, ComplexFormat, FloatMode, MathError, Number, NumberMode, Settings,
+    SIGNIFICANT_DIGITS,
+};
 
 /// Why an expression has no value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,32 +412,32 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "sin",
         arity: Arity::Fixed(1),
-        eval: |a, s| trig("sin", &a[0], s),
+        eval: |a, s| trig(Trig::Sin, &a[0], s),
     },
     Function {
         name: "cos",
         arity: Arity::Fixed(1),
-        eval: |a, s| trig("cos", &a[0], s),
+        eval: |a, s| trig(Trig::Cos, &a[0], s),
     },
     Function {
         name: "tan",
         arity: Arity::Fixed(1),
-        eval: |a, s| trig("tan", &a[0], s),
+        eval: |a, s| trig(Trig::Tan, &a[0], s),
     },
     Function {
-        name: "asin",
+        name: "arcsin",
         arity: Arity::Fixed(1),
-        eval: |a, s| inverse_trig("asin", &a[0], s),
+        eval: |a, s| inverse_trig(InverseTrig::Asin, &a[0], s),
     },
     Function {
-        name: "acos",
+        name: "arccos",
         arity: Arity::Fixed(1),
-        eval: |a, s| inverse_trig("acos", &a[0], s),
+        eval: |a, s| inverse_trig(InverseTrig::Acos, &a[0], s),
     },
     Function {
-        name: "atan",
+        name: "arctan",
         arity: Arity::Fixed(1),
-        eval: |a, s| inverse_trig("atan", &a[0], s),
+        eval: |a, s| inverse_trig(InverseTrig::Atan, &a[0], s),
     },
     Function {
         name: "sinh",
@@ -487,9 +490,14 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| integer_like(&a[0], ceil_rational),
     },
     Function {
-        name: "round",
+        name: "ceiling",
         arity: Arity::Fixed(1),
-        eval: |a, _| integer_like(&a[0], round_rational),
+        eval: |a, _| integer_like(&a[0], ceil_rational),
+    },
+    Function {
+        name: "round",
+        arity: Arity::Range(1, 2),
+        eval: rounded,
     },
     Function {
         name: "sign",
@@ -536,7 +544,17 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| variance_of(&a[0]),
     },
     Function {
+        name: "varSamp",
+        arity: Arity::Fixed(1),
+        eval: |a, _| variance_of(&a[0]),
+    },
+    Function {
         name: "poissonPdf",
+        arity: Arity::Fixed(2),
+        eval: |a, _| poisson_probability(a),
+    },
+    Function {
+        name: "poissPdf",
         arity: Arity::Fixed(2),
         eval: |a, _| poisson_probability(a),
     },
@@ -546,7 +564,17 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| geometric_probability(a),
     },
     Function {
+        name: "geomPdf",
+        arity: Arity::Fixed(2),
+        eval: |a, _| geometric_probability(a),
+    },
+    Function {
         name: "invT",
+        arity: Arity::Fixed(2),
+        eval: |a, _| inverse_student(a),
+    },
+    Function {
+        name: "invt",
         arity: Arity::Fixed(2),
         eval: |a, _| inverse_student(a),
     },
@@ -567,6 +595,12 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "LogReg",
+        arity: Arity::Fixed(2),
+        eval: |a, _| logarithmic_regression(&a[0], &a[1]),
+    },
+    // The catalog has no `LogReg`: its logarithmic fit is `LnReg`.
+    Function {
+        name: "LnReg",
         arity: Arity::Fixed(2),
         eval: |a, _| logarithmic_regression(&a[0], &a[1]),
     },
@@ -617,6 +651,11 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, s| argument(&a[0], s),
     },
     Function {
+        name: "angle",
+        arity: Arity::Fixed(1),
+        eval: |a, s| argument(&a[0], s),
+    },
+    Function {
         name: "abs",
         arity: Arity::Fixed(1),
         eval: |a, _| magnitude(&a[0]),
@@ -648,6 +687,13 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "stdev",
+        arity: Arity::Fixed(1),
+        eval: |a, _| standard_deviation(&a[0]),
+    },
+    // The catalog names the sample and population forms separately; `stdev` is
+    // our alias for the sample one.
+    Function {
+        name: "stDevSamp",
         arity: Arity::Fixed(1),
         eval: |a, _| standard_deviation(&a[0]),
     },
@@ -707,7 +753,17 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| student_probability(a),
     },
     Function {
+        name: "tCdf",
+        arity: Arity::Range(2, 3),
+        eval: |a, _| student_probability(a),
+    },
+    Function {
         name: "sortA",
+        arity: Arity::Fixed(1),
+        eval: |a, _| sort_ascending(&a[0]),
+    },
+    Function {
+        name: "SortA",
         arity: Arity::Fixed(1),
         eval: |a, _| sort_ascending(&a[0]),
     },
@@ -778,7 +834,71 @@ fn approximate(value: f64) -> Result<Number, EvalError> {
 fn integer_like(value: &Number, pick: fn(&BigRational) -> BigInt) -> Result<Number, EvalError> {
     match value {
         Number::Exact(rational) => Ok(Number::rational(BigRational::from_integer(pick(rational)))),
+        // Measured: `floor(1.2)` is `1.` and `floor(3/2)` is `1` — the answer
+        // rounds, and keeps the input's approximate-ness.
+        Number::Approx(_) => {
+            let whole = pick(&as_rational_approx(value)?)
+                .to_f64()
+                .ok_or(EvalError::Math(MathError::Domain))?;
+            approximate(whole)
+        }
+        // π is exact, so its floor is too. **A**: not yet measured.
+        Number::Symbolic(_) => {
+            let whole = pick(&as_rational_approx(value)?);
+            Ok(Number::rational(BigRational::from_integer(whole)))
+        }
         other => approximate(other.to_f64()),
+    }
+}
+
+fn as_rational_approx(value: &Number) -> Result<BigRational, EvalError> {
+    BigRational::from_float(value.to_f64()).ok_or(EvalError::Math(MathError::Domain))
+}
+
+/// `round(Expr)` rounds to the document's display digits — measured: with
+/// `Float6`, `round(1.23456789)` is `1.23457` and `round(2.6)` is `2.6`, so the
+/// one-argument form is *not* integer rounding. `round(Expr, Digits)` rounds to
+/// that many decimal places, half away from zero, and keeps exactness.
+fn rounded(args: &[Number], settings: &Settings) -> Result<Number, EvalError> {
+    if let Some(digits) = args.get(1) {
+        let places = as_exact_integer(digits, "round")?
+            .to_i32()
+            .ok_or(EvalError::Math(MathError::Domain))?;
+        let power = BigRational::from_integer(BigInt::from(10).pow(places.unsigned_abs()));
+        let scale = if places < 0 { power.recip() } else { power };
+        let whole = round_rational(&(as_rational_approx(&args[0])? * scale.clone()));
+        let answer = BigRational::from_integer(whole) / scale;
+        return Ok(match args[0] {
+            Number::Exact(_) => Number::rational(answer),
+            _ => approximate(answer.to_f64().ok_or(EvalError::Math(MathError::Domain))?)?,
+        });
+    }
+    let value = args[0].to_f64();
+    if !value.is_finite() {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    approximate(round_to_display(value, settings.float))
+}
+
+/// Rounds to the digits the document displays: `Float n` keeps `n` significant
+/// digits, `Fix n` and `Sci n` keep `n` decimals.
+fn round_to_display(value: f64, mode: FloatMode) -> f64 {
+    match mode {
+        FloatMode::Fix(digits) | FloatMode::Sci(digits) => {
+            let scale = 10f64.powi(i32::from(digits));
+            (value * scale).round() / scale
+        }
+        FloatMode::Auto | FloatMode::Float(_) => {
+            let digits = match mode {
+                FloatMode::Float(digits) => usize::from(digits),
+                _ => SIGNIFICANT_DIGITS,
+            };
+            if value == 0.0 {
+                return 0.0;
+            }
+            let scale = 10f64.powi(digits as i32 - 1 - value.abs().log10().floor() as i32);
+            (value * scale).round() / scale
+        }
     }
 }
 
@@ -800,15 +920,19 @@ fn round_rational(rational: &BigRational) -> BigInt {
     }
 }
 
-fn inverse_trig(name: &str, value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+fn inverse_trig(
+    which: InverseTrig,
+    value: &Number,
+    settings: &Settings,
+) -> Result<Number, EvalError> {
     let argument = value.to_f64();
-    if !(-1.0..=1.0).contains(&argument) && name != "atan" {
+    if !(-1.0..=1.0).contains(&argument) && !matches!(which, InverseTrig::Atan) {
         return Err(EvalError::Math(MathError::Domain));
     }
-    let radians = match name {
-        "asin" => argument.asin(),
-        "acos" => argument.acos(),
-        _ => argument.atan(),
+    let radians = match which {
+        InverseTrig::Asin => argument.asin(),
+        InverseTrig::Acos => argument.acos(),
+        InverseTrig::Atan => argument.atan(),
     };
     let degrees = match settings.angle {
         AngleUnit::Radian => radians,
@@ -1543,11 +1667,29 @@ fn negative_root(value: &Number, settings: &Settings) -> Result<Number, EvalErro
     }
 }
 
-fn trig(name: &str, value: &Number, settings: &Settings) -> Result<Number, EvalError> {
+/// Which trigonometric function: an enum, so a new name cannot fall through to
+/// the wrong one. The `_` arm of the old string match is exactly how `arcsin(1)`
+/// came to answer 45° instead of 90.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trig {
+    Sin,
+    Cos,
+    Tan,
+}
+
+/// The inverse counterparts, same reason.
+#[derive(Clone, Copy)]
+enum InverseTrig {
+    Asin,
+    Acos,
+    Atan,
+}
+
+fn trig(which: Trig, value: &Number, settings: &Settings) -> Result<Number, EvalError> {
     // Zero is exact in every unit — but only where the argument was exact, or
     // an approximate zero would lose the dot the device prints.
     if value.is_zero() && value.is_exact() {
-        return Ok(Number::integer(if name == "cos" { 1 } else { 0 }));
+        return Ok(Number::integer(i64::from(which == Trig::Cos)));
     }
     if let Some(rational) = value.as_rational() {
         // One table in degrees serves every unit: 400 gradians to the turn.
@@ -1559,16 +1701,16 @@ fn trig(name: &str, value: &Number, settings: &Settings) -> Result<Number, EvalE
             AngleUnit::Radian => None,
         };
         if let Some(degrees) = degrees {
-            if let Some(answered) = exact_degrees(name, &degrees) {
+            if let Some(answered) = exact_degrees(which, &degrees) {
                 return answered;
             }
         }
     }
     let radians = to_radians(value.to_f64(), settings.angle);
-    let result = match name {
-        "sin" => radians.sin(),
-        "cos" => radians.cos(),
-        _ => radians.tan(),
+    let result = match which {
+        Trig::Sin => radians.sin(),
+        Trig::Cos => radians.cos(),
+        Trig::Tan => radians.tan(),
     };
     if result.is_nan() || result.is_infinite() {
         return Err(EvalError::Math(MathError::Domain));
@@ -1587,29 +1729,29 @@ fn to_radians(value: f64, angle: AngleUnit) -> f64 {
 
 /// The exact results for whole degrees, where the device returns a rational
 /// instead of a decimal. `Some(Err(..))` means the device answers `undef`.
-fn exact_degrees(function: &str, degrees: &BigRational) -> Option<Result<Number, EvalError>> {
+fn exact_degrees(function: Trig, degrees: &BigRational) -> Option<Result<Number, EvalError>> {
     if !degrees.is_integer() {
         return None;
     }
     let whole = degrees.numer().to_i32()?.rem_euclid(360);
     // A tangent pole is undefined, not a huge number.
-    if function == "tan" && (whole == 90 || whole == 270) {
+    if function == Trig::Tan && (whole == 90 || whole == 270) {
         return Some(Err(EvalError::Math(MathError::Domain)));
     }
     let (numerator, denominator) = match (function, whole) {
-        ("sin", 0 | 180) => (0, 1),
-        ("sin", 30 | 150) => (1, 2),
-        ("sin", 210 | 330) => (-1, 2),
-        ("sin", 90) => (1, 1),
-        ("sin", 270) => (-1, 1),
-        ("cos", 0) => (1, 1),
-        ("cos", 60 | 300) => (1, 2),
-        ("cos", 120 | 240) => (-1, 2),
-        ("cos", 90 | 270) => (0, 1),
-        ("cos", 180) => (-1, 1),
-        ("tan", 0 | 180) => (0, 1),
-        ("tan", 45 | 225) => (1, 1),
-        ("tan", 135 | 315) => (-1, 1),
+        (Trig::Sin, 0 | 180) => (0, 1),
+        (Trig::Sin, 30 | 150) => (1, 2),
+        (Trig::Sin, 210 | 330) => (-1, 2),
+        (Trig::Sin, 90) => (1, 1),
+        (Trig::Sin, 270) => (-1, 1),
+        (Trig::Cos, 0) => (1, 1),
+        (Trig::Cos, 60 | 300) => (1, 2),
+        (Trig::Cos, 120 | 240) => (-1, 2),
+        (Trig::Cos, 90 | 270) => (0, 1),
+        (Trig::Cos, 180) => (-1, 1),
+        (Trig::Tan, 0 | 180) => (0, 1),
+        (Trig::Tan, 45 | 225) => (1, 1),
+        (Trig::Tan, 135 | 315) => (-1, 1),
         _ => return None,
     };
     Some(Ok(Number::exact(
@@ -1798,7 +1940,10 @@ mod tests {
         assert_eq!(shown("nPr(5,2)", &exact), "20");
         assert_eq!(shown("floor(7/2)", &exact), "3");
         assert_eq!(shown("ceil(7/2)", &exact), "4");
-        assert_eq!(shown("round(5/2)", &exact), "3");
+        // Measured: one-argument round goes to the display digits, two-argument
+        // round is the half-away-from-zero integer one.
+        assert_eq!(shown("round(5/2)", &exact), "2.5");
+        assert_eq!(shown("round(5/2, 0)", &exact), "3");
         assert_eq!(shown("sign(-3)", &exact), "-1");
         assert_eq!(shown("max(1,7,3)", &exact), "7");
         assert_eq!(shown("min(1,7,3)", &exact), "1");
@@ -1821,10 +1966,10 @@ mod tests {
     #[test]
     fn inverse_trigonometry_follows_the_angle_unit() {
         let radians = Settings::default();
-        assert_eq!(shown("asin(1)", &radians), "1.57079632679");
+        assert_eq!(shown("arcsin(1)", &radians), "1.57079632679");
         let degrees = Settings::degrees();
-        assert_eq!(shown("asin(1)", &degrees), "90.");
-        assert_eq!(shown("asin(0.5)", &degrees), "30.");
+        assert_eq!(shown("arcsin(1)", &degrees), "90.");
+        assert_eq!(shown("arcsin(0.5)", &degrees), "30.");
     }
 
     #[test]
@@ -1847,6 +1992,35 @@ mod tests {
     }
 
     #[test]
+    fn rounding_answers_a_whole_number_for_a_decimal() {
+        // Measured on the device: the answer rounds *and keeps the dot*, so
+        // `floor(1.2)` is `1.` while `floor(3/2)` is an exact `1`.
+        let settings = Settings::default();
+        assert_eq!(shown("floor(1.2)", &settings), "1.");
+        assert_eq!(shown("ceiling(1.2)", &settings), "2.");
+        assert_eq!(shown("floor(-1.2)", &settings), "-2.");
+        assert_eq!(shown("ceiling(-1.2)", &settings), "-1.");
+        assert_eq!(shown("floor(3/2)", &settings), "1");
+        assert_eq!(shown("floor(0.1+0.2)", &settings), "0.");
+    }
+
+    #[test]
+    fn round_is_display_rounding_until_it_is_given_digits() {
+        // Measured with Float6 on the device: `round(2.5)` is `2.5`,
+        // `round(1.23456789)` is `1.23457`, `round(2)` is `2.`; it is
+        // `round(2.5, 0)` that answers `3.`.
+        let float6 = Settings {
+            float: FloatMode::Float(6),
+            ..Settings::default()
+        };
+        assert_eq!(shown("round(2.5)", &float6), "2.5");
+        assert_eq!(shown("round(1.23456789)", &float6), "1.23457");
+        assert_eq!(shown("round(2)", &float6), "2.");
+        assert_eq!(shown("round(2.5, 0)", &float6), "3.");
+        assert_eq!(shown("round(1.23456789, 2)", &float6), "1.23");
+    }
+
+    #[test]
     fn every_function_is_named_in_the_coverage_matrix() {
         // The P2 gate says nothing may be silently missing: the matrix must name
         // every registered function.
@@ -1859,6 +2033,52 @@ mod tests {
         assert!(
             missing.is_empty(),
             "add these to docs/spec/functions.md: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn every_name_is_either_catalogued_or_explained() {
+        // The device's own catalog is the authority for names. A name of ours that
+        // is not in it must at least be recorded as an alias in catalog-status.md,
+        // so an undocumented spelling is never silent either.
+        let catalog = include_str!("../../../fixtures/oracle/catalog.txt");
+        let aliases = include_str!("../../../docs/spec/catalog-status.md");
+        let unexplained: Vec<&str> = FUNCTIONS
+            .iter()
+            .map(|entry| entry.name)
+            .filter(|name| {
+                !catalog
+                    .lines()
+                    .any(|line| line.split_once('\t').is_some_and(|(key, _)| key == *name))
+                    && !aliases.contains(&format!("`{name}`"))
+            })
+            .collect();
+        assert!(
+            unexplained.is_empty(),
+            "catalogued name, or a row in docs/spec/catalog-status.md: {unexplained:?}"
+        );
+    }
+
+    #[test]
+    fn the_device_spellings_answer_what_the_aliases_did() {
+        let settings = Settings::degrees();
+        assert_eq!(
+            shown("ceiling(1.2)", &settings),
+            shown("ceil(1.2)", &settings)
+        );
+        assert_eq!(
+            shown("stDevSamp({1,2,3,4})", &settings),
+            shown("stdev({1,2,3,4})", &settings)
+        );
+        assert_eq!(shown("SortA({3,1,2})", &settings), "{1, 2, 3}");
+        assert_eq!(shown("varSamp({1,2,3,4})", &settings), "1.66666666667");
+        assert_eq!(
+            shown("invt(0.975, 10)", &settings),
+            shown("invT(0.975, 10)", &settings)
+        );
+        assert_eq!(
+            shown("poissPdf(3, 2)", &settings),
+            shown("poissonPdf(3, 2)", &settings)
         );
     }
 
@@ -1969,7 +2189,7 @@ mod tests {
             Err(EvalError::Math(MathError::Domain))
         );
         assert_eq!(
-            evaluate_str("asin(2)", &settings),
+            evaluate_str("arcsin(2)", &settings),
             Err(EvalError::Math(MathError::Domain))
         );
         assert_eq!(

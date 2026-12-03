@@ -15,11 +15,31 @@ entry grammar, same menus, same graph analysis — and it opens and saves real
 > The device's screen, key matrix and command set are matched for behavioural
 > compatibility, which is the interoperability goal of this project.
 
-**Status: P0 core running.** `study-calc-value`, `-parse`, `-eval` and the
-`study-calc` CLI build and pass 103 fixtures plus 37 tests, including two property
+**Status: P2 library running.** `study-calc-value`, `-parse`, `-eval`, `-cas`,
+`-giac` and the `study-calc` CLI build and pass 219 fixtures plus 92 tests,
+including two property
 guards (20 000 random inputs must not panic; every fixture must re-read from its
-printed form). No UI yet — the shell arrives at P6, and the four UI demos in
-`ui-spike/` are what chose NSH.
+printed form). Function names and arities are taken from the device's own catalog,
+captured in `fixtures/oracle/catalog.txt` and diffed in
+`docs/spec/catalog-status.md`. No UI yet — the shell arrives at P6, and the four UI
+demos in `ui-spike/` are what chose NSH. What is left of P2 is measurement, not
+code: the open queries are numbered in `docs/spec/oracle-sheet.md`.
+
+## The reference device
+
+The real thing is installed on this machine and is the oracle for every behavioural
+decision — the engine follows what it does, never what it ought to do.
+
+| | |
+| --- | --- |
+| Software | **TI-Nspire CX CAS Student Software 5.4.0.259** (trial), `C:\Program Files\TI Education\` |
+| Document defaults | `Float6`, Radian, Normal, Real, Auto, Base Decimal |
+| What it is used for | display rules and rounding (`docs/spec/display.md`), and the function catalog with its signatures, lifted from `res/res.zip` → `phoenix/ctlg/locales/en/strings.res` (`fixtures/oracle/catalog.txt`) |
+| How to query it | type into the window and read the result column; the open questions are written out as `docs/spec/oracle-sheet.md` |
+| Lifetime | the trial expires, so each answer is captured as a fixture and committed — CI never needs the software |
+
+Anything not measured on it is marked **A** (assumed) in `docs/spec/functions.md`,
+never presented as fact.
 
 ## What it will do (v1)
 
@@ -54,6 +74,7 @@ crates/
   study-calc-ui/      NSH desktop shell                       (not published)
   study-calc-app/     the `study-calc` binary                 (not published)
 fixtures/             golden corpora: settings + input + expected display
+  oracle/             what the real device answered: screens, the catalog, menus
 ui-spike/             the four-way framework comparison and its benchmark
 PLAN.md               the plan: phases, acceptance criteria, risks, decisions
 ```

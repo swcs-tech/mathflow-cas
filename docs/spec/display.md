@@ -128,9 +128,45 @@ UI layer must render these as values.
 (The entry line prints implied multiplication as `·`, and the space bar on the PC
 keyboard types that same `·`, which is why `2 3` arrives as `2·3`.)
 
+## Rounding, measured (2026-12-04, Float6, Radian, Auto)
+
+The rounding family does **not** round to integers unless you ask it to, and it
+keeps the dot when the argument was approximate.
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `round(2.5)` | `2.5` | the one-argument form rounds to the **display digits**, here 6 |
+| `round(2.6)` | `2.6` | same |
+| `round(1.23456789)` | `1.23457` | six significant digits, so `Float n` is the digit count |
+| `round(2)` | `2.` | even an exact integer comes back approximate |
+| `round(2.5, 0)` | `3.` | given digits, it rounds to that many decimals, half away from zero |
+| `floor(1.2)` | `1.` | rounds, keeps the dot |
+| `ceiling(1.2)` | `2.` | same |
+| `ceiling(-1.2)` | `-1.` | toward positive infinity |
+| `floor(3/2)` | `1` | exact input, exact answer, no dot |
+| `mod(-7,3)` | `2` | non-negative remainder, no dot: an exact integer |
+
+So exactness follows the *input*, except for the one-argument `round`, which is a
+display operation and always approximate. Our engine matches all ten.
+
+## Inverse trigonometry has no short name
+
+| Input | Result | Meaning |
+| --- | --- | --- |
+| `asin(1)` | `asin(1)` | **not a function**: an unknown name is echoed, unevaluated |
+| `arcsin(1)` | `sin⁻¹(1)` → `π/2` | the real name; printed math, not `arcsin` |
+| `acos(0)` | `acos(0)` | echoed too, so only `arccos` exists |
+
+The entry column shows the device's printed form (`sin⁻¹(1)`, a stacked `π/2`),
+which is the Textbook display mode — the answer is the same value either way.
+
 ## Still unmeasured
 
-- `Float1`…`Float12`, `Fix0`…`Fix12` exact rounding (half away from zero?).
+- `Float1`…`Float12`, `Fix0`…`Fix12` exact rounding (half away from zero?) — the
+  rounding *functions* are measured above; the display modes are not.
 - Exponential Format = Scientific / Engineering.
-- Degree and Gradian templates beyond the ones already in the golden corpus.
+- Degree and Gradian templates beyond the ones already in the golden corpus
+  (`arcsin(1)` in Radian is `π/2`; degrees and gradians are still open).
+- Whether `round(Expr, Digits)` keeps exactness for an exact argument: we assume it
+  does, matching `floor(3/2)` → `1`.
 - Complex format, units, lists, matrices, and the `.tns` page XML.

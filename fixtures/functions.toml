@@ -50,14 +50,29 @@ expected = "3"
 input = "ceil(7/2)"
 expected = "4"
 
+# Measured: the one-argument form rounds to the display digits, so `round(2.5)`
+# is `2.5` and only `round(2.5, 0)` is `3.`. See display.md.
 [[case]]
 input = "round(5/2)"
-expected = "3"
+expected = "2.5"
 
 # Half away from zero, as the device rounds.
 [[case]]
-input = "round(-5/2)"
+input = "round(5/2, 0)"
+expected = "3"
+
+[[case]]
+input = "round(-5/2, 0)"
 expected = "-3"
+
+# Measured: a decimal still rounds, and keeps its dot.
+[[case]]
+input = "floor(1.2)"
+expected = "1."
+
+[[case]]
+input = "ceiling(1.2)"
+expected = "2."
 
 [[case]]
 input = "sign(-3)"
@@ -92,16 +107,16 @@ input = "sinh(0)"
 expected = "0."
 
 [[case]]
-input = "asin(1)"
+input = "arcsin(1)"
 angle = "deg"
 expected = "90."
 
 [[case]]
-input = "asin(1)"
+input = "arcsin(1)"
 expected = "1.57079632679"
 
 [[case]]
-input = "atan(1)"
+input = "arctan(1)"
 angle = "deg"
 expected = "45."
 

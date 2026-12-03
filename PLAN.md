@@ -412,13 +412,82 @@ Still open, in the order they will bite:
 | `(-8)^(1/3)` → `-2` (odd rational roots) | radical support in `power` |
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
 | errors carry `String`, no source span | P6's entry line needs a caret: typed tokens + `Span` |
-| 140 fixtures of the 300 the gate wants | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` |
-| **financial** (`npv`, `tvm`, `irr`), unit constants (`c`, `g`, `h`) and `convert()`, `invT`/`invChi2`, two-tailed `tcdf`, matrix row operations, `SinReg`/`LogReg`/`PowerReg` | the last named P2/P3 library entries; each is a function on machinery that exists |
+| 84 fixtures of the 300 the gate wants (216 today: 89 + 95 + 32) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
+| **financial** (`tvmPmt` `tvmI` `tvmPV` `tvmFV` `tvmN`), unit constants (`_c` `_g` `_h` `_G`) and `convert()`, matrix row operations, `norm`, `eigVc`, `SinReg` | the signatures are now known from the catalog (`docs/spec/catalog-status.md`); what is left is the **numbers** — PpY/CpY and cash-flow signs, the constant glyphs, and each fit's output shape — rows 1–44 of the sheet |
 | the evaluator has no variable scope, so `Curve::at` clones the expression tree per sample (`shortcut:` in `study-calc-graph`) | a `Scope`/compiled form: `evaluate_in(expr, settings, &Scope)` binds `x` with a store, unblocking fast trace/pan and `seq` with a bound variable |
 | complex, list and matrix values; statistics, distributions, units, finance | types first: a value that can hold each, then the functions in `docs/spec/functions.md` |
 
 ## Progress log
 
+- **2026-12-04 — the software driven, and three answers changed the code.** The
+  trial is not a screen to photograph: the window takes keystrokes
+  (`SendKeys`), answers P/Invoke window capture, and one query per line with a
+  400 ms gap is enough to read the result column. That produced measurements, and
+  three of them contradicted what the engine did:
+  - **`round` was the wrong function.** The one-argument form does not round to an
+    integer, it rounds to the *display digits*: with `Float6`, `round(2.5)` → `2.5`,
+    `round(1.23456789)` → `1.23457`, `round(2)` → `2.`. It is `round(2.5, 0)` that
+    answers `3.`, so the arity is `Range(1,2)` and the digits argument is the
+    half-away-from-zero path. Our fixture had asserted `round(5/2)` → `3`, which the
+    device does not do.
+  - **`floor`/`ceiling` keep the dot.** `floor(1.2)` → `1.`, `ceiling(-1.2)` → `-1.`,
+    while exact input stays exact (`floor(3/2)` → `1`). The previous fix rounded the
+    float but returned an exact integer, which was half right.
+  - **`asin` is not a name.** The device answers `asin(1)` with `asin(1)`, unevaluated;
+    `arcsin(1)` is the function and prints as `sin⁻¹(1)` → `π/2`. So our `asin`,
+    `acos` and `atan` registrations were removed rather than aliased — keeping them
+    meant answering where the device does not. `mod(-7,3)` → `2` confirmed on the
+    device, which had been an **A**.
+  Also captured: the entry line renders lists as `stDevSamp{1, 2, 3, 4}` (the
+  bare-list signature in the catalog is literal, not shorthand), and a half-typed
+  entry blocks submission with a modal `Error: Missing (` that keystrokes cannot
+  dismiss — the mouse has to click OK. 92 tests, 219 fixtures, clippy and fmt clean;
+  `display.md` carries the new measurements and the remaining **A** list is shorter.
+- **2026-12-04 — the catalog, lifted out of the software.** The device's own
+  function list is not a screen to read: it is a file. `res/res.zip` →
+  `phoenix/ctlg/locales/en/strings.res` is a `u32` count, a `u32` offset, then
+  length-prefixed UTF-8 strings, and it carries every signature verbatim. Captured
+  as `fixtures/oracle/catalog.txt` — 465 names, 308 with a real `name(…)`
+  signature — and diffed against `FUNCTIONS` in `docs/spec/catalog-status.md`.
+  What the diff caught, none of it visible from a test:
+  - **18 of our names are not the device's.** `asin`/`acos`/`atan` are
+    `arcsin`/`arccos`/`arctan`; `ceil` is `ceiling`; `stdev`/`variance` are
+    `stDevSamp`/`varSamp` (the population pair `stDevPop`/`varPop` is unwritten);
+    `poissonPdf`/`geometricPdf` are `poissPdf`/`geomPdf`; `invT` is `invt`; `tcdf`
+    is `tCdf`; `sortA` is `SortA`; `LogReg` is `LnReg`; `arg` is `angle`;
+    `factorial` and `transpose` are the postfix operators `!` and `T`, not
+    functions at all. The device spellings are now registered alongside ours, so
+    nothing that worked stops working.
+  - **`tvmPmt` is seven arguments, not six** — `(N, I, PV, FV, [PpY], [CpY],
+    [PmtAt])` — and `tvmI`/`tvmN` take `Pmt` third rather than fifth. `tvmPV` and
+    `tvmFV` are capitalised. `npv(interestRate, CF0, CFList [,CFFreq])` takes
+    `CF0` as a scalar, so the signatures we had described were wrong in a way a
+    fixture would never have caught.
+  - `norm` takes one argument (so "which default order" was a non-question),
+    `rowAdd`/`rowSwap` take three, `lim`'s one-sided form is a fourth argument,
+    `SinReg`'s options are `Iterations` and `Period` rather than start values.
+  Two guards keep the audit from rotting: every registered name must appear in
+  `functions.md`, and every registered name must be either in the catalog or
+  spelled out in `catalog-status.md`. Five of the aliases needed a real fix, not a
+  row: `inverse_trig` dispatched on the literal `"asin"`, so `arcsin(1)` silently
+  answered 45° (it had fallen through to `atan`) — the alias test caught it. The arm
+  was patched, and then the class was closed: `trig`/`inverse_trig`/`exact_degrees`
+  now take `Trig`/`InverseTrig` enums instead of a name string, so there is no `_`
+  arm left to fall through and a mismatched alias is a compile error rather than a
+  wrong number. A second defect fell
+  out of the same test pass: `floor`, `ceiling` and `round` returned their argument
+  unchanged when it was a decimal (`floor(1.2)` → `1.2`), because `integer_like`
+  only rounded exact rationals and echoed everything else; it now rounds the float,
+  and whether the device prints `1` or `1.` is **A** in `functions.md`. 75 names,
+  216 fixtures, 91 tests, clippy and fmt clean.
+- **2026-12-04 — P2's matrix reconciled, and the session written out.**
+  `docs/spec/functions.md` now carries one status per group — done, **measure**,
+  **math** or P4/P7 — so nothing is silently missing, and the two stale rows are
+  gone (a duplicate Finance line that listed `npv`/`irr` as both shipped and
+  pending; `sortA`/`augment` still listed as remaining after landing). The
+  blocked items are no longer prose: `docs/spec/oracle-sheet.md` is 44 numbered
+  entries, each with the cell to fill, ordered so one sitting covers every **A**
+  mark in `functions.md` and the second display batch.
 - **2026-12-02 — P0 skeleton running.** Workspace `study-calc` with
   `-value`, `-parse`, `-eval`, `-app`. 83 fixtures (70 cases + 13 error cases),
   25 unit tests, plus two property guards: 20 000 random inputs must never panic,

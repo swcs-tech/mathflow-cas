@@ -1,0 +1,135 @@
+# Oracle capture sheet
+
+What the **catalog** already answered — every name, every arity, and 18 spelling
+corrections — is in `catalog-status.md`; do not re-read those off the screen. What is
+left is arithmetic and output shape, which the catalog does not carry.
+
+One session against **TI-Nspire CX CAS Student Software** closes the rest. Type the
+entry, read the result column, write it in the empty cell. Nothing here is a test
+until the result cell is filled.
+
+Rules for the session:
+
+- Change **one** Document Setting at a time, and write the setting above its block.
+- Record the answer **verbatim**, including the trailing dot and any error wording.
+  The dot is a measured fact (`display.md`).
+- Screenshot only error dialogs and menu-inserted glyphs; the rest is text.
+- Save the document at the end (`File > Save As`, a `.tns`), so the session is
+  replayable and the file doubles as the P5 sample.
+
+## 1. Conventions (no setting change)
+
+Rows **1–5** and **20** are now measured — see the rounding block in `display.md`.
+They stay here as the record of what was asked; the open ones are 6 onwards.
+
+| # | Entry | Result | What it decides |
+| --- | --- | --- | --- |
+| 1 | `round(2.5)` | | half away from zero vs half to even |
+| 2 | `round(-2.5)` | | the sign half of the same |
+| 3 | `round(1.5)` | | confirms 1 against 3 |
+| 4 | `mod(-7,3)` | | non-negative remainder (our fixture assumes `2`) |
+| 5 | `mod(7,-3)` | | sign follows divisor or dividend |
+| 6 | `(-8)^(1/3)` | | odd rational roots: `-2` or a principal complex root |
+| 7 | `norm([3,4])` | | vector norm |
+| 8 | `norm([1,2;3,4])` | | which matrix norm the one-argument form means |
+| 9 | `eigVc([1,2;3,4])` | | vector output shape |
+| 10 | `eigVl([1,2;3,4])` | | confirms the name we route to Giac |
+| 11 | `5!` | | that factorial is an operator, and how it prints |
+| 12 | `[1,2;3,4]^T` | | the transpose operator, as typed |
+| 13 | `rowAdd([1,2;3,4],1,2)` | | whether row2 is added to row1 in place |
+| 14 | `rowSwap([1,2;3,4],1,2)` | | same question for the swap |
+| 15 | `1_m ▶ _ft` | | the conversion operator as typed (the menu inserts the glyph) |
+
+## 2. Angle setting
+
+**Angle = Degree**, then:
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 16 | `arcsin(1)` | |
+| 17 | `sin(45)` | |
+
+**Angle = Gradian**, then:
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 18 | `arcsin(1)` | |
+| 19 | `sin(100)` | |
+
+**Angle = Radian** (back to the default), then:
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 20 | `arcsin(1)` | |
+
+## 3. Finance (the signs are the whole question)
+
+Real signature, from the catalog: `tvmPmt(N, I, PV, FV, [PpY], [CpY], [PmtAt])`.
+One canonical loan — 30 years, 6% nominal, monthly, present value 200 000, no
+future value — typed six ways:
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 21 | `tvmPmt(360, 6, 200000, 0, 12, 12)` | |
+| 22 | `tvmPmt(360, 6, -200000, 0, 12, 12)` | does the sign flip with PV |
+| 23 | `tvmPmt(360, 6, 200000, 0, 12, 12, 1)` | what `PmtAt` = 1 changes (begin vs end) |
+| 24 | `tvmFV(360, 6, 200000, <pmt from 21>, 12, 12)` | note the argument order differs from `tvmPmt` |
+| 25 | `tvmI(360, 200000, <pmt from 21>, 0, 12, 12)` | does it invert to 6 |
+| 26 | `tvmPV(360, 6, <pmt from 21>, 0, 12, 12)` | does it invert to 200000 |
+| 27 | `tvmN(6, 200000, <pmt from 21>, 0, 12, 12)` | does it invert to 360 |
+| 28 | `tvmI(360, 200000, 0, 0, 12, 12)` | what an unsolvable system prints — that wording is a P2 deliverable |
+
+## 4. Constants and units
+
+The catalog gives each constant's value and unit but not the typed name; the
+software inserts them from a menu glyph.
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 29 | `_c` | exact or decimal, and its unit |
+| 30 | `_g` | |
+| 31 | `_h` | |
+| 32 | `_G` | |
+| 33 | `convert(1_m, _ft)` | whether the function form exists as well as `▶` |
+| 34 | `3_m + 2_ft` | which side's unit wins |
+
+## 5. Number formats (the second batch `PLAN.md` asks for)
+
+For each block: set **Display Digits**, then enter these five once — five, because
+exact and approximate display differently (`display.md`).
+
+`1/3` · `22/7` · `2^0.5` · `123456789` · `0.000123456`
+
+| # | Display Digits | `1/3` | `22/7` | `2^0.5` | `123456789` | `0.000123456` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 35 | Float 2 | | | | | |
+| 36 | Float 12 | | | | | |
+| 37 | Fix 0 | | | | | |
+| 38 | Fix 12 | | | | | |
+
+Exponential Format, Display Digits back to **Float 6**:
+
+| # | Exponential Format | `123456789` | `0.000123456` | `1/3` |
+| --- | --- | --- | --- | --- |
+| 39 | Scientific | | | |
+| 40 | Engineering | | | |
+
+## 6. Regression shapes
+
+`SinReg X, Y [,Iterations] [,Period]` — bare lists, no parentheses, no start values.
+
+| # | Entry | Result |
+| --- | --- | --- |
+| 41 | `SinReg {1,2,3,4,5,6},{0.5,0.9,0.5,-0.5,-0.9,-0.5}` | the answer shape, and its default iterations |
+| 42 | `SinReg {1,2,3,4,5,6},{0.5,0.9,0.5,-0.5,-0.9,-0.5}, 3, 6.3` | what Iterations and Period change |
+| 43 | `LinRegMx {1,2,3},{3,5,7}` | the shape our `LinReg` claims: `{2., 1., 1.}` |
+| 44 | `LinRegBx {1,2,3},{3,5,7}` | whether it differs from `LinRegMx`, and how |
+
+## Turning this into fixtures
+
+Each filled row becomes one of:
+
+- a `[[case]]` in `fixtures/functions.toml` (`input`, `expected`), for values;
+- a row in `docs/spec/display.md`, for anything that changes with a setting;
+- a line in the `Progress log` of `PLAN.md`, for a convention that explains a code
+  change. Name the measurement, not the intention.

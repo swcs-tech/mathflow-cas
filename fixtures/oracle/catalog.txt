@@ -1,0 +1,566 @@
+# The device's own function catalog: name + syntax, one per line.
+# Captured from the installed TI-Nspire CX CAS Student Software 5.4.0.259
+# (trial), file res/res.zip -> phoenix/ctlg/locales/en/strings.res.
+# The .res file is a header of two u32 then length-prefixed UTF-8 strings;
+# entries that look like a signature were kept verbatim, thin spaces made
+# plain. This is the authority for names and arities -- see
+# docs/spec/catalog-status.md for the diff against our library.
+#
+# Format: name<TAB>syntax
+ANOVA	ANOVA List1, List2 [,... [,List20]] [,Flag]
+ANOVA2way	ANOVA2way List1, List2 [,... [,List10]] [,levRow]
+Amortization	Amortization Table
+Angle	Angle Input
+Arc	Arc Length
+BTU	BTU (British thermal unit)
+Basic	Basic Greek
+Basic	Basic Latin
+Binomial	Binomial Cdf
+Binomial	Binomial Pdf
+Boolean	Boolean Value
+Cash	Cash Flows
+Category	Category Level 2 Start
+Central	Central Difference Quotient with Step
+Characteristic	Characteristic Polynomial
+Column	Column Augment
+Common	Common Denominator
+Complete	Complete The Square
+Complex	Complex Conjugate
+Complex	Complex Number Tools
+Complex	Complex Roots of Polynomial
+Confidence	Confidence Intervals
+Construct	Construct Matrix
+Conversion	Conversion Assistant
+Conversion	Conversion Operator
+Conversion	Conversion Symbol
+Conversion	Conversion Symbol (▶)
+Convert	Convert Expression
+Convert	Convert List to Matrix
+Convert	Convert Matrix to List
+CopyVar	CopyVar Var1, Var2
+Correlation	Correlation Matrix
+Cross	Cross Product
+Cubic	Cubic Regression
+CubicReg	CubicReg X, Y [,[Freq] [,Category, Include]]
+Cumulative	Cumulative Sum List
+Current	Current Problem
+Day	Day Month Format
+Days	Days Between Dates
+Define	Define Function(Param1, Param2, ...)=
+Define	Define LibPriv Function(Param1, Param2, ...)=
+Define	Define LibPub Function(Param1, Param2, ...)=
+Degrees	Degrees Minutes Seconds
+DelVar	DelVar Var1 [, Var2] [, Var3] ...
+Difference	Difference List
+Differential	Differential Equation Solver
+Dominant	Dominant Term
+Dot	Dot Add
+Dot	Dot Divide
+Dot	Dot Multiply
+Dot	Dot Power
+Dot	Dot Product
+Dot	Dot Subtract
+Effective	Effective Interest Rate
+Electric	Electric Current
+Element	Element Operations
+Equal	Equal To
+Evaluate	Evaluate Polynomial
+ExpReg	ExpReg X, Y [,[Freq] [,Category, Include]]
+Exponential	Exponential Regression
+Expr1	Expr1 ▶logbase(Expr2)
+F	F Cdf
+F	F Pdf
+FCdf	FCdf(lowBound, upBound, dfNumer, dfDenom)
+FPdf	FPdf(XVal, dfNumer, dfDenom)
+FTest_2Samp	FTest_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]
+Factorial	Factorial (!)
+File	File Access Error
+Fill	Fill Expr, matrixVar
+Find	Find Roots of Polynomial
+FiveNumSummary	FiveNumSummary X [,[Freq] [,Category, Include]]
+For	For Var, Low, High [,Step]
+Fraction	Fraction Tools
+Fractional	Fractional Part
+Function	Function Maximum
+Function	Function Minimum
+Future	Future Value
+General	General Punctuation
+Generalized	Generalized Series
+Geometric	Geometric Cdf
+Geometric	Geometric Pdf
+Get	Get Denominator
+Get	Get Language Info
+Get	Get Mode
+Get	Get Numerator
+Get	Get Platform Info
+Greater	Greater Than
+Greater	Greater Than or Equal To
+Greatest	Greatest Common Divisor
+Hyperbolic	Hyperbolic Cosecant
+Hyperbolic	Hyperbolic Cosine
+Hyperbolic	Hyperbolic Cotangent
+Hyperbolic	Hyperbolic Secant
+Hyperbolic	Hyperbolic Sine
+Hyperbolic	Hyperbolic Tangent
+If	If BooleanExpr Statement
+If	If BooleanExpr Then
+If	If BooleanExpr1 Then
+Imaginary	Imaginary Part
+ImpDif	ImpDif(Equation, Var, dependVar [,Ord])
+Implicit	Implicit Differentiation
+Integer	Integer Part
+Interest	Interest Conversion
+Interest	Interest Paid
+Interest	Interest Rate per Year
+Internal	Internal Rate of Return
+Inverse	Inverse Binomial
+Inverse	Inverse Binomial N
+Inverse	Inverse Cosecant
+Inverse	Inverse Cosine
+Inverse	Inverse Cotangent
+Inverse	Inverse F
+Inverse	Inverse Hyperbolic Cosecant
+Inverse	Inverse Hyperbolic Cosine
+Inverse	Inverse Hyperbolic Cotangent
+Inverse	Inverse Hyperbolic Secant
+Inverse	Inverse Hyperbolic Sine
+Inverse	Inverse Hyperbolic Tangent
+Inverse	Inverse Normal
+Inverse	Inverse Secant
+Inverse	Inverse Sine
+Inverse	Inverse Tangent
+Is	Is Prime
+J	J (joule)
+K	K (Kelvin)
+LU	LU Decomposition
+LU	LU Matrix, lMatrix, uMatrix, pMatrix [,Tol]
+Latin	Latin Extended-A
+Least	Least Common Multiple
+Less	Less Than
+Less	Less Than or Equal To
+LinRegBx	LinRegBx X, Y [,[Freq] [,Category, Include]]
+LinRegMx	LinRegMx X, Y [,[Freq] [,Category, Include]]
+LinRegtIntervals	LinRegtIntervals X, Y [,Freq [,0 [,CLev]]]
+LinRegtTest	LinRegtTest X, Y [,Freq [,Hypoth]]
+Linear	Linear Reg t Intervals
+Linear	Linear Reg t Test
+Linear	Linear Regression (a+bx)
+Linear	Linear Regression (mx+b)
+List	List Math
+List	List Operations
+LnReg	LnReg X, Y [,[Freq] [,Category, Include]]
+Local	Local Var1 [,Var2] [,Var3]...
+Lock	Lock Var1 [, Var2] [, Var3]...
+Logarithmic	Logarithmic Regression
+Logistic	Logistic Regression (d=0)
+Logistic	Logistic Regression (d≠0)
+Logistic	Logistic X, Y [,[Freq] [,Category, Include]]
+LogisticD	LogisticD X, Y [,[Iter], [Freq] [,Category, Include]]
+Luminous	Luminous Intensity
+Mag	Mag Field Strength
+Mag	Mag Flux Density
+Magnetic	Magnetic Flux
+Math	Math Operators
+MedMed	MedMed X, Y [,[Freq] [,Category, Include]]
+Modified	Modified Internal Rate of Return
+Month	Month Day Format
+MultReg	MultReg  Y, X1 [,X2 [,X3, ... [,X10]]]
+MultRegIntervals	MultRegIntervals Y, X1 [,X2 [,... [,X10]]], XValList [,CLevel]
+MultRegTests	MultRegTests Y, X1 [,X2 [,... [,X10]]]
+Multiple	Multiple Linear Regression
+Multiple	Multiple Reg Intervals
+Multiple	Multiple Reg Tests
+Multiply	Multiply Row
+Multiply	Multiply Row & Add
+N	N (newton)
+Net	Net Present Value
+Nmi	Nmi (nautical mile)
+Nominal	Nominal Interest Rate
+Normal	Normal Cdf
+Normal	Normal Line
+Normal	Normal Pdf
+Not	Not Equal To
+Num	Num Successes
+Num	Num Trials
+Number	Number Tools
+Numeric	Numeric Code
+Numerical	Numerical Calculations
+Numerical	Numerical Derivative
+Numerical	Numerical Derivative at a Point
+Numerical	Numerical Function Maximum
+Numerical	Numerical Function Minimum
+Numerical	Numerical Integral
+Numerical	Numerical Solve
+PS	PS (metric horsepower)
+Pa	Pa (pascal)
+Payment	Payment Amount
+Poisson	Poisson Cdf
+Poisson	Poisson Pdf
+Polar	Polar Angle
+Polynomial	Polynomial Tools
+Population	Population Standard Deviation
+Population	Population Variance
+Power	Power Regression
+PowerReg	PowerReg X, Y [,[Freq] [,Category, Include]]
+Present	Present Value
+Principal	Principal Paid
+Proper	Proper Fraction
+QR	QR Decomposition
+QR	QR Matrix, qMatrix, rMatrix [,Tol]
+QuadReg	QuadReg X, Y [,[Freq] [,Category, Include]]
+Quadratic	Quadratic Regression
+QuartReg	QuartReg X, Y [,[Freq] [,Category, Include]]
+Quartic	Quartic Regression
+RandSeed	RandSeed Number
+Random	Random Matrix
+Real	Real Part
+Real	Real Roots of Polynomial
+Reduced	Reduced Row-Echelon Form
+Row	Row Add
+Row	Row Operations
+Sample	Sample Standard Deviation
+Sample	Sample Variance
+Set	Set Mode
+SetColor	SetColor Red-value, Green-value, Blue-value
+SinReg	SinReg X, Y [,[Iterations], [Period] [,Category, Include]]
+Sinusoidal	Sinusoidal Regression
+Solve	Solve System of Equations
+Solve	Solve System of Linear Equations
+Sort	Sort Ascending
+Sort	Sort Descending
+SortA	SortA ListName1 [,ListName2] [,ListName3]...
+SortD	SortD List1 [,List2] [,List3]...
+Stat	Stat Calculations
+Stat	Stat Tests
+String	String Dimension
+String	String Format
+Swap	Swap Rows
+TI	TI Custom
+TVM	TVM Functions
+Tangent	Tangent Line
+Taylor	Taylor Polynomial
+TwoVar	TwoVar X, Y [,[Freq] [,Category, Include]]
+Unit	Unit Vector
+Unlock	Unlock Var1 [, Var2] [, Var3]...
+W	W (watt)
+While	While Condition
+Zero	Zero Matrix
+abs	abs(Expr)
+acre	acre (acre)
+amortTbl	amortTbl(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])
+amu	amu (atomic mass unit)
+angle	angle(Expr)
+approx	approx(Expr)
+approxRational	approxRational(Expr [,Tol])
+arcLen	arcLen(Expr, Var, Start, End)
+arccos	arccos(Expr)
+arccosh	arccosh(Expr)
+arccot	arccot(Expr)
+arccoth	arccoth(Expr)
+arccsc	arccsc(Expr)
+arccsch	arccsch(Expr)
+arcsec	arcsec(Expr)
+arcsech	arcsech(Expr)
+arcsin	arcsin(Expr)
+arcsinh	arcsinh(Expr)
+arctan	arctan(Expr)
+arctanh	arctanh(Expr)
+atm	atm (atmosphere)
+au	au (astronomical unit)
+augment	augment(List1, List2)
+avgRC	avgRC(Expr, Var[=Value] [,Step])
+bal	bal(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])
+bar	bar (bar)
+binomCdf	binomCdf(n, p)
+binomPdf	binomPdf(n, p [,XVal])
+cFactor	cFactor(Expr [,Var])
+cPolyRoots	cPolyRoots(Poly, Var)
+cSolve	cSolve(Equation, Var)
+cZeros	cZeros(Expr, Var)
+cal	cal (calorie)
+capital	capital F Fisher ideal index
+ceiling	ceiling(Expr)
+centralDiff	centralDiff(Expr, Var[=Value] [,Step])
+char	char(Integer)
+charPoly	charPoly(squareMatrix, Var)
+chi2Cdf	chi2Cdf(lowBound, upBound, df)
+chi2Pdf	chi2Pdf(XVal, df)
+cm	cm (centimeter)
+colAugment	colAugment(Matrix1, Matrix2)
+colDim	colDim(Matrix)
+colNorm	colNorm(Matrix)
+comDenom	comDenom(Expr [,Var])
+completeSquare	completeSquare(ExprOrEqn, Var)
+conj	conj(Expr)
+constructMat	constructMat(Expr, Var1, Var2, numRows, numCols)
+corrMat	corrMat(List1, List2 [,... [,List20]])
+cos	cos(Expr)
+cosh	cosh(Expr)
+cot	cot(Expr)
+coth	coth(Expr)
+count	count(Value1orList1 [,Value2orList2, ...])
+countIf	countIf(List, Criteria), where
+crossP	crossP(List1, List2)
+csc	csc(Expr)
+csch	csch(Expr)
+cumSum	cumSum(List)
+cumulativeSum	cumulativeSum(List)
+cup	cup (8 ounces)
+cup	cup (cup)
+day	day (24 hours)
+day	day (day)
+dbd	dbd(date1, date2)
+dbd_DMY	dbd_DMY(
+dbd_DMY	dbd_DMY({dd, mm, yyyy}, {dd, mm, yyyy})
+dbd_MDY	dbd_MDY(
+dbd_MDY	dbd_MDY({mm, dd, yyyy}, {mm, dd, yyyy})
+deSolve	deSolve(1stOr2ndOrderODE, Var, depVar)
+degrees	degrees Celsius temperature
+degrees	degrees Fahrenheit temperature
+degrees	degrees Rankine temperature
+delVoid	delVoid(list)
+deltaList	deltaList(List)
+deltaTmpCnv	deltaTmpCnv(Expr_°tempUnit1, _°tempUnit2)
+derivative	derivative(Expr, Var [, Order])
+det	det(squareMatrix [,Tol])
+diag	diag(List)
+dim	dim(List)
+dm	dm (decimeter)
+domain	domain(Expr, Var)
+dominantTerm	dominantTerm(Expr, Var [,Value])
+dotP	dotP(List1, List2)
+dyne	dyne (dyne)
+eV	eV (electron volt)
+eff	eff(nominalRate, CpY)
+eigVc	eigVc(squareMatrix)
+eigVl	eigVl(squareMatrix)
+erg	erg (erg)
+euler	euler(Expr, Var, depVar, {Var0, VarMax}, depVar0, VarStep [, eulerStep])
+exact	exact(Expr [,Tolerance])
+exp	exp(Expr)
+expand	expand(Expr [,Var])
+expr	expr(String)
+fMax	fMax(Expr, Var)
+fMin	fMin(Expr, Var)
+fPart	fPart(Expr)
+factor	factor(Expr [,Var])
+fath	fath (fathom)
+floor	floor(Expr)
+floz	floz (US fluid ounce)
+flozUK	flozUK (British fluid ounce)
+fm	fm (fermi)
+format	format(Expr [,formatString])
+frequency	frequency(List, binsList)
+ft	ft (foot)
+ftlb	ftlb (foot-pound)
+galUK	galUK (British gallon)
+galUS	galUS (US gallon)
+gcd	gcd(Number1, Number2)
+geomCdf	geomCdf(p, lowBound, upBound)
+geomPdf	geomPdf(p, XVal)
+getDenom	getDenom(Expr)
+getKey	getKey ([flag])
+getLangInfo	getLangInfo()
+getLockInfo	getLockInfo(Var)
+getMode	getMode(ModeNameInteger)
+getNum	getNum(Expr)
+getType	getType(Var)
+getVarInfo	getVarInfo()
+gm	gm (gram)
+ha	ha (hectare)
+hour	hour (60 minutes)
+hp	hp (horsepower)
+hr	hr (hour)
+iPart	iPart(Number)
+identity	identity(Integer)
+ifFn	ifFn(BooleanExpr, Value_If_true [,Value_If_false [,Value_If_unknown]])
+imag	imag(Expr)
+in	in (inch)
+inHg	inHg (inches of mercury)
+inString	inString(srcString, subString [,Start])
+int	int(Expr)
+intDiv	intDiv(Number1, Number2)
+integral	integral(Expr, Var [, Lower, Upper])
+interpolate	interpolate(xValue, xList, yList, yPrimeList)
+invBinom	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
+invBinomN	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
+invChi2	invChi2(Area, df)
+invF	invF(Area, dfNumer, dfDenom)
+invNorm	invNorm(Area [,μ [,σ]])
+invt	invt(Area, df)
+irr	irr(CF0, CFList [,CFFreq])
+isPrime	isPrime(Number)
+isVoid	isVoid(Var)
+kJ	kJ (kilojoule)
+kPa	kPa (kilopascal)
+kW	kW (kilowatt)
+kWh	kWh (kilowatt-hour)
+kcal	kcal (kilocalorie)
+kg	kg (kilogram)
+kgf	kgf (kilogram force)
+km	km (kilometer)
+knot	knot (knot)
+l	l (liter)
+latm	latm (liter-atmosphere)
+lb	lb (pound)
+lbf	lbf (pound force)
+lcm	lcm(Number1, Number2)
+left	left(List [,Num])
+libShortCut	libShortCut(LibNameString, ShortCutNameString [, LibPrivFlag])
+lim	lim(Expr, Var, Value [,Direction])
+limit	limit(Expr, Var, Value [,Direction])
+linSolve	linSolve(SystemOfLinearEqns, Var1, Var2, ...)
+ln	ln(Expr)
+log	log(Expr1 [,Expr2])
+ltyr	ltyr (light year)
+m	m (meter)
+mRow	mRow(Expr, Matrix, Index)
+mRowAdd	mRowAdd(Expr, Matrix, Index1, Index2)
+max	max(Expr1, Expr2)
+mbar	mbar (millibar)
+mean	mean(List [, freqList])
+median	median(List [, freqList])
+mg	mg (milligram)
+mi	mi (mile)
+mid	mid(sourceList, Start [,Count])
+mil	mil (1/1000 inch)
+min	min (minute)
+min	min(Expr1, Expr2)
+minute	minute (60 seconds)
+mirr	mirr(financeRate, reinvestRate, CF0, CFList [,CFFreq])
+ml	ml (milliliter)
+mm	mm (millimeter)
+mmHg	mmHg (millimeters of mercury)
+mod	mod(Expr1, Expr2)
+molar	molar volume (273.15 K, 101.325 kPa)
+ms	ms (millisecond)
+mton	mton (metric ton)
+nCr	nCr(Expr1, Expr2)
+nDeriv	nDeriv(Expr, Var[=Value] [,Step])
+nDerivative	nDerivative(Expr, Var=Value [,Order])
+nInt	nInt(Expr, Var, Lower, Upper)
+nPr	nPr(Expr1, Expr2)
+nSolve	nSolve(Equation, Var[=Guess])
+negate	negate (−) sign
+newList	newList(numElements)
+newMat	newMat(numRows, numColumns)
+nfMax	nfMax(Expr, Var)
+nfMin	nfMin(Expr, Var)
+nm	nm (nanometer)
+nom	nom(effectiveRate, CPY)
+norm	norm(Matrix)
+normCdf	normCdf(lowBound, upBound [,μ [,σ]])
+normPdf	normPdf(XVal [,μ [,σ]])
+normalLine	normalLine(Expr, Var, Point)
+not	not BooleanExpr
+npv	npv(interestRate, CF0, CFList [,CFFreq])
+ns	ns (nanosecond)
+ord	ord(String)
+oz	oz (ounce)
+pc	pc (parsec)
+piecewise	piecewise(Expr1 [,Cond1 [,Expr2 [,Cond2 [,...]]]])
+pint	pint (2 cups)
+poissCdf	poissCdf(λ, lowBound, upBound)
+poissPdf	poissPdf(λ, XVal)
+polyCoeffs	polyCoeffs(Poly [,Var])
+polyDegree	polyDegree(Poly [,Var])
+polyEval	polyEval(List, Expr)
+polyGcd	polyGcd(Expr1, Expr2)
+polyQuotient	polyQuotient(Poly1, Poly2 [,Var])
+polyRemainder	polyRemainder(Poly1, Poly2 [,Var])
+polyRoots	polyRoots(Poly, Var)
+prodSeq	prodSeq(Expr, Var, Low, High)
+product	product(List [,Start [,End]])
+propFrac	propFrac(Expr [,Var])
+psi	psi (pounds per square inch)
+pt	pt (pint)
+qt	qt (quart)
+quart	quart (2 pints)
+rand	rand([#Trials])
+randBin	randBin(n, p [,#Trials])
+randInt	randInt(lowBound, upBound [,#Trials])
+randMat	randMat(numRows, numColumns)
+randNorm	randNorm(μ, σ [,#Trials])
+randPoly	randPoly(Var, Order)
+randSamp	randSamp(List, #Trials [,noRepl])
+real	real(Expr)
+ref	ref(Matrix [,Tol])
+remain	remain(Expr1, Expr2)
+right	right(List [,Num])
+rk23	rk23(Expr, Var, depVar, {Var0, VarMax}, depVar0, VarStep [, diftol])
+rod	rod (rod)
+root	root(Expr1, Expr2)
+rotate	rotate(Integer [,#ofRotations])
+round	round(Expr [,Digits])
+rowAdd	rowAdd(Matrix, rIndex1, rIndex2)
+rowDim	rowDim(Matrix)
+rowNorm	rowNorm(Matrix)
+rowSwap	rowSwap(Matrix, rIndex1, rIndex2)
+rref	rref(Matrix [,Tol])
+s	s (second)
+sec	sec(Expr)
+sech	sech(Expr)
+seq	seq(Expr, Var, Low, High [,Step])
+seqGen	seqGen(Expr, Var, depVar, {Var0, VarMax} [, ListOfInitTerms [, VarStep [, CeilingValue]]])
+seqn	seqn(Expr(u, n) [, ListOfInitTerms [, nMax [, CeilingValue]]])
+series	series(Expr, Var, Order [,Value])
+setMode	setMode(ModeNameInteger, SettingInteger)
+shift	shift(Integer [,#ofShifts])
+sign	sign(Expr)
+simult	simult(coeffMatrix, constVector [,Tol])
+sin	sin(Expr)
+sinh	sinh(Expr)
+slug	slug (slug)
+solve	solve( system
+solve	solve(Equation, Var)
+solve	solve(SystemOfEqns, VarOrGuess1, VarOrGuess2 [,...])
+sqrt	sqrt(Expr)
+stDevPop	stDevPop(List [,freqList])
+stDevSamp	stDevSamp(List [,freqList])
+string	string(Expr)
+subMat	subMat(Matrix, [startRow], [startCol], [endRow], [endCol])
+sum	sum(List [,Start [,End]])
+sumIf	sumIf(List, Criteria [,SumList])
+sumSeq	sumSeq(Expr, Var, Low, High)
+superscript	superscript Latin small letter n
+system	system(Eqn1 [,Eqn2 [,Eqn3 [,...]]])
+t	t Cdf
+t	t Interval
+t	t Pdf
+t	t Test
+tCdf	tCdf(lowBound, upBound, df)
+tCollect	tCollect(Expr)
+tExpand	tExpand(Expr)
+tInterval	tInterval List [,Freq [,CLevel]]
+tInterval_2Samp	tInterval_2Samp List1, List2 [,Freq1 [,Freq2 [,CLevel [,Pooled]]]]
+tPdf	tPdf(XVal, df)
+tTest_2Samp	tTest_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth [,Pooled]]]]
+tan	tan(Expr)
+tangentLine	tangentLine(Expr, Var, Value)
+tanh	tanh(Expr)
+taylor	taylor(Expr, Var, Order [,Value])
+tbsp	tbsp (tablespoon)
+tmpCnv	tmpCnv(Expr_°tempUnit1, _°tempUnit2)
+ton	ton (ton)
+tonUK	tonUK (long ton)
+tonf	tonf (ton force)
+torr	torr (torr)
+trace	trace(squareMatrix)
+tsp	tsp (teaspoon)
+tvmFV	tvmFV(N, I, PV, Pmt, [PpY], [CpY], [PmtAt])
+tvmI	tvmI(N, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+tvmN	tvmN(I, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+tvmPV	tvmPV(N, I, Pmt, FV, [PpY], [CpY], [PmtAt])
+tvmPmt	tvmPmt(N, I, PV, FV, [PpY], [CpY], [PmtAt])
+unitV	unitV(Vector)
+varPop	varPop(List [,freqList])
+varSamp	varSamp(List [,freqList])
+volt	volt (SI) (ENG/US)
+warnCodes	warnCodes(Expr, StatusVar)
+week	week (week)
+when	when(Condition, trueResult [,falseResult] [,unknownResult])
+yd	yd (yard)
+yr	yr (year)
+z	z Interval
+z	z Test
+zeros	zeros(Expr, Var)
