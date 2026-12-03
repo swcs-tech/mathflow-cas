@@ -306,6 +306,58 @@ it (stat plots, regression curves).
 Accept: open/save round-trip loses nothing; a file saved by us opens in the real
 CX II software; a file saved by the real software opens in ours.
 
+#### State of knowledge — 2026-12-04 (read this before touching P5)
+
+Full detail and every measurement is in **`docs/spec/tns-format.md`**; this is the
+summary that decides what is work and what is still unknown.
+
+**The container — done, in `study-calc-tns`.**
+`.tns` = `*TIM` + `LP` + four ASCII version digits (`0601`), then a ZIP whose
+*first* local header has no `PK\x03\x04` (the magic stands in its place), `method 13`
+meaning "encrypted", the DOS date as one 4-byte field, and **no end-of-central-directory
+record** — which is why `unzip` and Python's `zipfile` refuse the file. `read()` returns
+version, names, methods, sizes, CRCs and payload byte ranges; 8 tests against the
+real documents in `fixtures/oracle/tns/`.
+
+**The payload — algorithm solved, implementation half done.**
+
+| Piece | Value / rule | Status |
+| --- | --- | --- |
+| Prefix | 40-byte key header, 3DES-EDE-ECB encrypted | **in Rust** |
+| Master keys | `79C4E0F45EEF7A5B` `70137A57C2FD3D2C` `C2707CC1AD2F1575` | **in Rust** |
+| Header fields | `"TIEN0100"` \| blocks=`1024` \| seed (fresh per save) \| 21 bytes key material \| pad | **in Rust** |
+| Body | XOR with `3DES-EDE(0000‖LE32(seed+i))`, `i = 0..blocks-1`, keys = the 21 bytes at stride 7 | known, not implemented |
+| Inside | `TIXC` text form of the XML, then deflate | known, not implemented |
+
+Two facts worth not re-learning: the ZIP `crc32`/`uncompressed_size` describe the
+**expanded** XML (the body deflates to 687 bytes where the header claims 1174), and
+the per-save randomness is entirely the header's seed and key material — which is why
+no fixed keystream (Luna's, or any published one) can decode a 5.4 document.
+
+**What is left, and where it is.**
+
+1. **The packed DES key form.** The DLL's `des_set_key` (`FUN_180a86d70`, decompiled in
+   `.oracle/tns-kdf.c`) takes keys in a shifted 8-byte packing rather than a parity key,
+   so the body keystream needs that mapping. Measure it against the oracle; do not port
+   it by eye.
+2. **The `TIXC` expansion.** `FUN_1808e1e20` is the state machine that turns
+   `<?xml … encoding="UTF-8" ?>` into `TIXC0100-…` on the way in, so its inverse expands
+   a document on the way out; `FUN_1808e9ae0` is the reader's *inflate* and shows how the
+   CRC and size relate to the expanded form. `luna.c`'s `escape_unicode` /
+   `reformat_xml_doc` are the written reference for the same transform.
+3. **The header generator**, needed before a writer can exist: the reader accepts a
+   header (`FUN_180a873f0`), but nothing yet confirms it accepts *ours*, so generating a
+   seed and key material is an open question, not a formality.
+
+**Tooling, already in place.** Ghidra 11.0.3 at `D:\tools\ghidra_11.0.3_PUBLIC` (hash
+matches the official release; JDK 17 was already installed). The analysed
+`phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored) — re-running the
+decompiler needs no download. Decompiled sources: `.oracle/tns-{functions,payload,
+crypto,kdf}.c`. **The oracle is `.oracle/tns_oracle.py`**: it drives the DLL's own
+allocate → parse-header → decrypt through `ctypes`, so every remaining question above
+is a measurement with a reference answer rather than a guess.
+
+
 ### P6 — NSH desktop shell
 
 - Keypad views bound to `study-calc-keypad` actions (every key present, 2nd/ctrl layers),
@@ -464,6 +516,108 @@ Still open, in the order they will bite:
   share one error class. Fixed both: `subMat` swaps, and `row_index` now answers
   `"Error: Domain error"` instead of `undef`.
 
+- **2026-12-04 — P5, the cipher cracked.** Decompiled `lib/phoenix.dll` with Ghidra
+  11.0.3 headless (installed for this; JDK 17 already present) and drove its own
+  routines through `ctypes` as an oracle. The payload format is no longer a
+  hypothesis:
+  - **The 40-byte prefix is a key header**, 3DES-EDE-ECB encrypted with three fixed
+    master keys (`79c4e0f4…`, `70137a57…`, `c2707cc1…`) that `FUN_180a86d40` derives
+    at runtime from a constant in the binary. `E("TIEN0100") = 0FCED8D2810686 5B` is
+    exactly the constant first eight bytes of every document — which is why they never
+    change.
+  - Decrypted, the header is `"TIEN0100"` + **1024** (keystream cache blocks) + a
+    **fresh 32-bit seed** + **21 bytes of key material** (three 7-byte DES keys) + pad.
+  - The body is XORed with `3DES-EDE(0000‖LE32(seed+i))`, i = 0..blocks-1. Luna's
+    *structure* is right; the counter base and the keys are stored per file, which is
+    why the published Luna constants cannot decode a 5.4 document.
+  - Verified end to end: driving allocate → parse-header → decrypt on
+    `session1.tns` yields `TIXC0100-1.0?><doc ver="1.0"><properties>…`, i.e. the
+    document XML through TI's `TIXC` text format.
+  Rust side landed: `study-calc-tns::payload` decrypts and parses the header, with the
+  master keys, the identifier, and tests pinning the reference sample's seed and key
+  material plus "the seed is fresh on every save".
+  **Still open, and now precisely bounded:** the local `des_set_key` takes keys in a
+  packed bit form that must be reproduced for the body keystream, and the `TIXC` text
+  expansion is not implemented — the decrypted body deflates to 687 bytes where the
+  ZIP header says 1174, so `uncompressed_size`/`crc32` describe the *expanded* XML.
+  `luna.c` (already downloaded) is the reference for that expansion, and
+  `.oracle/tns_oracle.py` is the oracle that makes both steps measurable.
+- **2026-12-04 — P5, second pass: the payload is reseeded per save (measured).** The
+  plan said "decide the cipher family with two saves", so that is what was done, and
+  it changed the picture:
+  - **The header CRC is the plaintext's.** Two saves of the same document a second
+    apart (`fixtures/oracle/tns/same-content-{a,b}.tns`) agree on `Document.xml`'s
+    CRC, stored size and uncompressed size while disagreeing from the ninth stored
+    byte on. Identical CRC over different ciphertexts is a 2⁻³² coincidence
+    otherwise — so a reader has a ready-made oracle (`crc32(inflate(payload)) ==
+    header crc`) and the obfuscation is **randomised on every save**. That single
+    fact explains why a faithful implementation of the published Luna scheme cannot
+    work here, and it is now a test in `study-calc-tns`.
+  - **The keystream implementation was never the bug.** Built Luna's own `DES.c` +
+    `doccrypt` from source (`.oracle/crypt_runner.exe`, gitignored) and it produces
+    `5c8a8713eb07f05d745329c3ee6a1872`, byte-identical to the Rust. Correction
+    recorded: luna's embedded `default_processed_document_xml` is *not* a doccrypt
+    vector, so the earlier "even luna's constant fails" clue was meaningless.
+  - **The seed is not the save time.** The DOS time is the only non-payload field
+    that changes between those saves; eight mappings of it (raw, seconds, Luna's
+    base added/xor/subtracted, the document CRC, the size, zero) each matched 1–3
+    bytes of 509 — chance.
+  - **The Java layer does not implement it.** `lib/docfw.jar`, 2213 classes, has no
+    document cipher; its only `javax/crypto` hits are student passwords. The
+    obfuscation is native (`phoenix.dll` / the exe).
+  Consequence for the plan: the remaining cheap route is **writer-first** — write a
+  `.tns` ourselves (container + Luna's verified scheme + a Notes template from
+  `luna.c`) and see whether the Student Software opens it. If it does, the writer is
+  solved without reading 5.4's payload, and the software's own re-save of our file
+  becomes the known plaintext that cracks the cipher in one division. Native RE is
+  the last resort.
+- **2026-12-04 — P5 started: the container reads, the payload does not (yet).** The
+  trial still runs, so the first move was to make it produce a real artefact:
+  `File > Save As` wrote `D:\Documents\TI-Nspire CX\Document15.tns`, now
+  `fixtures/oracle/tns/session1.tns` (2227 bytes, two entries). Then the format was
+  read off the bytes rather than off a manual — `docs/spec/tns-format.md` is the
+  result:
+  - the file opens with `*TIM` + `LP` + four ASCII version digits, and the first
+    local header has no ZIP signature because the magic stands in its place;
+  - entries are ordinary local headers (`method 13` = encrypted, DOS date as one
+    4-byte field) and the two payloads plus the header chain account for the file
+    exactly — `48..565`, `607..2089`, central directory at `2089`;
+  - there is **no** end-of-central-directory record, which is why `unzip` and
+    Python's `zipfile` refuse the file.
+  New crate `study-calc-tns` exposes exactly that: `read` → version, names,
+  methods, sizes, CRCs and payload ranges, with typed errors, four tests against
+  the sample.
+  **What did not land, and why it is written down instead of guessed**: the payload
+  is compressed *and* transformed, and luna-nspire's published scheme does not
+  decode it — it does not even decode luna's own embedded constant, so the
+  mismatch is in the keystream derivation. `tns-format.md` records the two knowns
+  (identical first eight bytes; a header CRC that is not the payload's) and the two
+  honest routes forward: a known-plaintext derivation from a document we control,
+  or reading the C reference. The writer is deliberately not started: a `.tns` the
+  device cannot open is worse than a reader that stops halfway.
+- **2026-12-04 — P5 started: the container reads, the payload does not (yet).** The
+  trial still runs, so the first move was to make it produce a real artefact:
+  `File > Save As` wrote `D:\Documents\TI-Nspire CX\Document15.tns`, now
+  `fixtures/oracle/tns/session1.tns` (2227 bytes, two entries). Then the format was
+  read off the bytes rather than off a manual — `docs/spec/tns-format.md` is the
+  result:
+  - the file opens with `*TIM` + `LP` + four ASCII version digits, and the first
+    local header has no ZIP signature because the magic stands in its place;
+  - entries are ordinary local headers (`method 13` = encrypted, DOS date as one
+    4-byte field) and the two payloads plus the header chain account for the file
+    exactly — `48..565`, `607..2089`, central directory at `2089`;
+  - there is **no** end-of-central-directory record, which is why `unzip` and
+    Python's `zipfile` refuse the file.
+  New crate `study-calc-tns` exposes exactly that: `read` → version, names,
+  methods, sizes, CRCs and payload ranges, with typed errors, four tests against
+  the sample. **What did not land, and why it is written down instead of guessed**:
+  the payload is compressed *and* transformed, and luna-nspire's published scheme
+  does not decode it — it does not even decode luna's own embedded constant, so the
+  mismatch is in the keystream derivation. `tns-format.md` records the two knowns
+  (identical first eight bytes; a header CRC that is not the payload's) and the two
+  honest routes forward: a known-plaintext derivation from a document we control,
+  or reading the C reference. The writer is deliberately not started: a `.tns` the
+  device cannot open is worse than a reader that stops halfway.
 - **2026-12-04 — items 4, 5 and 6 of the decision memo, built in one pass.** The
   three that were rated "large", "medium" and "depends entirely on the large one"
   turned out to stack cleanly:

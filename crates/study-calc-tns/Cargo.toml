@@ -1,0 +1,18 @@
+[package]
+name = "study-calc-tns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Read the container a TI-Nspire .tns document is stored in: its header chain, entries and payload ranges."
+keywords = ["calculator", "nspire", "tns", "zip", "container"]
+categories = ["parser-implementations", "encoding"]
+readme = "README.md"
+
+[dependencies]
+crc32fast = "1.5"
+des = "0.8"
+flate2 = "1.1"
+
+[lints]
+workspace = true
