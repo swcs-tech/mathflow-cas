@@ -546,6 +546,36 @@ pub const FUNCTIONS: &[Function] = &[
         eval: |a, _| geometric_probability(a),
     },
     Function {
+        name: "invT",
+        arity: Arity::Fixed(2),
+        eval: |a, _| inverse_student(a),
+    },
+    Function {
+        name: "invChi2",
+        arity: Arity::Fixed(2),
+        eval: |a, _| inverse_chi_square(a),
+    },
+    Function {
+        name: "npv",
+        arity: Arity::AtLeast(2),
+        eval: |a, _| net_present_value(a),
+    },
+    Function {
+        name: "irr",
+        arity: Arity::AtLeast(1),
+        eval: |a, _| internal_rate(a),
+    },
+    Function {
+        name: "LogReg",
+        arity: Arity::Fixed(2),
+        eval: |a, _| logarithmic_regression(&a[0], &a[1]),
+    },
+    Function {
+        name: "PowerReg",
+        arity: Arity::Fixed(2),
+        eval: |a, _| power_regression(&a[0], &a[1]),
+    },
+    Function {
         name: "nCr",
         arity: Arity::Fixed(2),
         eval: |a, _| combinations(&a[0], &a[1]),
@@ -673,7 +703,7 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "tcdf",
-        arity: Arity::Fixed(2),
+        arity: Arity::Range(2, 3),
         eval: |a, _| student_probability(a),
     },
     Function {
@@ -1142,13 +1172,142 @@ fn chi_square_probability(args: &[Number]) -> Result<Number, EvalError> {
     approximate(study_calc_value::stats::chi_square_cdf(x, freedom))
 }
 
+/// `tcdf(t, df)` is the curve below `t`; `tcdf(low, high, df)` is the area between.
 fn student_probability(args: &[Number]) -> Result<Number, EvalError> {
-    let t = args[0].to_f64();
-    let freedom = args[1].to_f64();
+    let cdf = study_calc_value::stats::student_t_cdf;
+    let freedom = args[args.len() - 1].to_f64();
     if freedom <= 0.0 {
         return Err(EvalError::Math(MathError::Domain));
     }
-    approximate(study_calc_value::stats::student_t_cdf(t, freedom))
+    match args.len() {
+        2 => approximate(cdf(args[0].to_f64(), freedom)),
+        _ => approximate(cdf(args[1].to_f64(), freedom) - cdf(args[0].to_f64(), freedom)),
+    }
+}
+
+/// `invT(area, df)`: the value with that much of the t curve below it.
+fn inverse_student(args: &[Number]) -> Result<Number, EvalError> {
+    let area = args[0].to_f64();
+    let freedom = args[1].to_f64();
+    if !(0.0..1.0).contains(&area) || freedom <= 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    // The distribution is symmetric: solve the upper half, mirror the lower.
+    let target = if area < 0.5 { 1.0 - area } else { area };
+    let (mut low, mut high) = (0.0, 1.0e3);
+    for _ in 0..200 {
+        let middle = (low + high) / 2.0;
+        if study_calc_value::stats::student_t_cdf(middle, freedom) < target {
+            low = middle;
+        } else {
+            high = middle;
+        }
+        if (high - low).abs() < 1e-12 {
+            break;
+        }
+    }
+    let found = (low + high) / 2.0;
+    approximate(if area < 0.5 { -found } else { found })
+}
+
+/// `invChi2(area, df)`.
+fn inverse_chi_square(args: &[Number]) -> Result<Number, EvalError> {
+    let area = args[0].to_f64();
+    let freedom = args[1].to_f64();
+    if !(0.0..1.0).contains(&area) || freedom <= 0.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let (mut low, mut high) = (0.0, 1.0e5);
+    for _ in 0..200 {
+        let middle = (low + high) / 2.0;
+        if study_calc_value::stats::chi_square_cdf(middle, freedom) < area {
+            low = middle;
+        } else {
+            high = middle;
+        }
+        if (high - low).abs() < 1e-10 {
+            break;
+        }
+    }
+    approximate((low + high) / 2.0)
+}
+
+/// `npv(rate, cash0, cash1, …)`: each flow discounted by its period.
+fn net_present_value(args: &[Number]) -> Result<Number, EvalError> {
+    let rate = args[0].to_f64();
+    if rate <= -1.0 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let mut total = 0.0;
+    for (period, flow) in args[1..].iter().enumerate() {
+        total += flow.to_f64() / (1.0 + rate).powi(period as i32);
+    }
+    approximate(total)
+}
+
+/// `irr(cash0, cash1, …)`: the rate where the flows are worth nothing today,
+/// found by bisection over the rates that make sense.
+fn internal_rate(args: &[Number]) -> Result<Number, EvalError> {
+    if args.len() < 2 {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let flows: Vec<f64> = args.iter().map(Number::to_f64).collect();
+    let present = |rate: f64| -> f64 {
+        flows
+            .iter()
+            .enumerate()
+            .map(|(period, flow)| flow / (1.0 + rate).powi(period as i32))
+            .sum()
+    };
+    let (mut low, mut high) = (-0.999_999, 1.0e3);
+    let (mut low_value, high_value) = (present(low), present(high));
+    if low_value.signum() == high_value.signum() {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    for _ in 0..300 {
+        let middle = (low + high) / 2.0;
+        let middle_value = present(middle);
+        if middle_value.signum() == low_value.signum() {
+            low = middle;
+            low_value = middle_value;
+        } else {
+            high = middle;
+        }
+        if (high - low).abs() < 1e-12 {
+            break;
+        }
+    }
+    approximate((low + high) / 2.0)
+}
+
+/// `LogReg(xs, ys)` → `{a, b}` for `y = a + b·ln x`.
+fn logarithmic_regression(x: &Number, y: &Number) -> Result<Number, EvalError> {
+    let (xs, ys) = pairs(x, y, "LogReg")?;
+    if xs.iter().any(|value| *value <= 0.0) {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let design: Vec<Vec<f64>> = xs.iter().map(|x| vec![x.ln(), 1.0]).collect();
+    let coefficients = least_squares(design, &ys)?;
+    Ok(Number::List(vec![
+        Number::approx(coefficients[1]),
+        Number::approx(coefficients[0]),
+    ]))
+}
+
+/// `PowerReg(xs, ys)` → `{a, b}` for `y = a·x^b`, by fitting `ln y` against
+/// `ln x`.
+fn power_regression(x: &Number, y: &Number) -> Result<Number, EvalError> {
+    let (xs, ys) = pairs(x, y, "PowerReg")?;
+    if xs.iter().any(|value| *value <= 0.0) || ys.iter().any(|value| *value <= 0.0) {
+        return Err(EvalError::Math(MathError::Domain));
+    }
+    let design: Vec<Vec<f64>> = xs.iter().map(|value| vec![value.ln(), 1.0]).collect();
+    let logs: Vec<f64> = ys.iter().map(|value| value.ln()).collect();
+    let coefficients = least_squares(design, &logs)?;
+    Ok(Number::List(vec![
+        Number::approx(coefficients[1].exp()),
+        Number::approx(coefficients[0]),
+    ]))
 }
 
 fn as_matrix<'a>(value: &'a Number, name: &str) -> Result<&'a study_calc_value::Matrix, EvalError> {
@@ -1685,6 +1844,22 @@ mod tests {
         assert_eq!(shown("real(3+4i)", &rectangular), "3");
         assert_eq!(shown("imag(3+4i)", &rectangular), "4");
         assert_eq!(shown("abs(3+4i)", &rectangular), "5");
+    }
+
+    #[test]
+    fn every_function_is_named_in_the_coverage_matrix() {
+        // The P2 gate says nothing may be silently missing: the matrix must name
+        // every registered function.
+        let matrix = include_str!("../../../docs/spec/functions.md");
+        let missing: Vec<&str> = FUNCTIONS
+            .iter()
+            .map(|entry| entry.name)
+            .filter(|name| !matrix.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add these to docs/spec/functions.md: {missing:?}"
+        );
     }
 
     #[test]

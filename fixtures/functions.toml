@@ -388,3 +388,33 @@ expected = "0.224041807655"
 [[case]]
 input = "geometricPdf(0.5,3)"
 expected = "0.125"
+
+# --- finance, inverse distributions, two more fits ------------------------
+
+[[case]]
+input = "npv(0.1,-100,60,60)"
+expected = "4.13223140496"
+
+[[case]]
+input = "irr(-100,110)"
+expected = "0.0999999999997"
+
+[[case]]
+input = "invT(0.975,10)"
+expected = "2.22813885199"
+
+[[case]]
+input = "invChi2(0.95,3)"
+expected = "7.81472790323"
+
+[[case]]
+input = "tcdf(-1.96,1.96,1000)"
+expected = "0.949726815044"
+
+[[case]]
+input = "LogReg({1,2,4},{0,1,2})"
+expected = "{3.70074341542E-16, 1.44269504089}"
+
+[[case]]
+input = "PowerReg({1,2,4},{2,8,32})"
+expected = "{2., 2.}"
