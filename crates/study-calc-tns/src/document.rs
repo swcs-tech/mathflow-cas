@@ -72,6 +72,27 @@ pub fn build_payload(text: &[u8], random: Random<'_>) -> Option<Vec<u8>> {
     encrypt_payload(seed, key_material, &deflated)
 }
 
+/// The body's bytes from **already-abbreviated** (`TIXC`) content.
+///
+/// [`build_payload`] takes expanded text and runs [`compress`] on it. That is wrong
+/// for a problem page, whose entry bodies carry TI's binary expression encoding:
+/// compressing that text again corrupts it. A page read from a file is therefore
+/// written from the stored bytes it had, through this function.
+#[must_use]
+pub fn build_payload_from_stored(stored: &[u8], random: Random<'_>) -> Option<Vec<u8>> {
+    if random.len() < 25 {
+        return None;
+    }
+    let mut seed_bytes = [0u8; 4];
+    seed_bytes.copy_from_slice(&random[..4]);
+    let seed = u32::from_le_bytes(seed_bytes);
+    let mut key_material = [0u8; 21];
+    key_material.copy_from_slice(&random[4..25]);
+
+    let deflated = deflate(stored).ok()?;
+    encrypt_payload(seed, key_material, &deflated)
+}
+
 /// Raw deflate, with no zlib wrapper — the window bits the device uses.
 pub fn deflate(bytes: &[u8]) -> Result<Vec<u8>, WriteError> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());

@@ -33,17 +33,25 @@
 
 #![deny(missing_docs)]
 
+pub mod doc;
 pub mod document;
+pub mod page;
 pub mod payload;
+pub mod session;
 pub mod tixc;
 pub mod write;
 
-pub use document::{build_payload, deflate, inflate, write_document, Document, Recorded};
+pub use doc::{DocumentSettings, DocumentXml};
+pub use document::{
+    build_payload, build_payload_from_stored, deflate, inflate, write_document, Document, Recorded,
+};
+pub use page::Page;
 pub use payload::{
     body_keys, decrypt_body, decrypt_header, encrypt_body, encrypt_header, encrypt_payload,
     KeyHeader, HEADER_LENGTH, IDENTIFIER, MASTER_KEYS,
 };
-pub use tixc::{expand as expand_tixc, Expansion};
+pub use session::{Session, SessionError};
+pub use tixc::{compress as tixc_compress, expand as expand_tixc, Expansion};
 pub use write::{expected_length, write, WriteEntry};
 
 use std::ops::Range;

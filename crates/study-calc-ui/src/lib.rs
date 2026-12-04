@@ -9,6 +9,7 @@
 
 pub mod calc;
 pub mod catalog;
+pub mod document;
 pub mod graph;
 pub mod keys;
 pub mod mathbox;
@@ -16,6 +17,7 @@ pub mod pad;
 mod shell;
 
 pub use calc::{Calc, Pane, Row};
+pub use document::{from_document, to_document, OpenDocument};
 pub use graph::Graph;
 pub use keys::{HostKey, KEYBOARD};
 pub use mathbox::{layout, MathBox};

@@ -43,6 +43,8 @@ pub enum HostKey {
     /// reachable, a space separates a store from its value, and `shift+enter`
     /// types the device's arrow.
     Text(&'static str),
+    /// A document action, which the shell runs because it owns the file dialogs.
+    Command(crate::calc::DocumentCommand),
 }
 
 /// Every binding, in the order a keyboard has them.
@@ -86,6 +88,24 @@ pub const KEYBOARD: &[(&str, HostKey)] = &[
     ("right", HostKey::Device(Key::Right)),
     ("delete", HostKey::Device(Key::Delete)),
     ("backspace", HostKey::Backspace),
+    // The document. `ctrl+s` is what every desktop app uses, and `ctrl+shift+s`
+    // saves under a new name — the device's own `save` key maps to the first.
+    (
+        "ctrl+n",
+        HostKey::Command(crate::calc::DocumentCommand::New),
+    ),
+    (
+        "ctrl+o",
+        HostKey::Command(crate::calc::DocumentCommand::Open),
+    ),
+    (
+        "ctrl+s",
+        HostKey::Command(crate::calc::DocumentCommand::Save),
+    ),
+    (
+        "shift+ctrl+s",
+        HostKey::Command(crate::calc::DocumentCommand::SaveAs),
+    ),
     // A store, typed: `:=x 3` is the keyboard form the grammar reads, and
     // `shift+enter` types the device's own sign so both spellings work.
     ("space", HostKey::Text(" ")),

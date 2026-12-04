@@ -560,15 +560,13 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
 
 **Not built, in the order it will bite.**
 
-1. **A document.** The decoder both halves need is **solved** (2026-12-04): `0x0C`
-   opens a tag whose name was already written, `0x0E` closes one, ids are a shared
-   name table, and a bare escaped open tag implies its `>`. So the app can read a
-   document and `Document.xml` — all a Calculator document needs — compresses back
-   byte for byte. What is missing is the join: the app computes and saves nothing,
-   and close the window and the
-   history and variables are gone. `study-calc-tns` can read and write a `.tns`
-   already, so this is a join, not a format — and it is the one gap a user would
-   notice by losing work. See *Next actions*.
+1. **Authoring entry rows**, the only part of a document still unbuilt. A row's
+   `<sp:entr>` carries TI's **binary expression encoding**, not `TIXC` — measured on
+   `session1.tns`, the early rows hold plain text (`8^(1/3)`) and later ones hold
+   bytes such as `mRowú2Ê…` containing literal `0x0C`, `0x0E` and `<`. So a
+   page read from a file is kept as its stored bytes and re-written untouched (a
+   save preserves entries this project cannot decode), while a *new* document's page
+   is the wrapper with no rows.
 2. **The `menu`/`trig` screens.** Catalog and Settings took their place as the pickers;
    these are panes over data that already exists.
 3. **Page layouts** (1–4 panes) and the app switcher.
@@ -685,6 +683,42 @@ Still open, in the order they will bite:
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
+
+- **2026-12-04 — the app owns a document, and a save no longer loses work.** The gap
+  the plan called its biggest is closed: `ctrl+s` writes a `.tns`, `ctrl+o` reads one
+  back, `ctrl+n` starts a new one, `ctrl+shift+s` saves under another name, and the
+  pad's own `save` key does what its legend says. The status strip shows the name, an
+  `*` for unsaved changes, and what the last save or open did.
+  - **Three new modules, one job each.** `study-calc-tns::doc` authors `Document.xml`
+    — the settings in the software's own element order, measured from a file it
+    wrote. `study-calc-tns::page` holds a problem page in one of two states,
+    *authored* (wrapper, no rows) or *preserved* (the stored bytes, untouched).
+    `study-calc-tns::session` is the join: read gives settings plus page, write emits
+    both entries. `study-calc-ui::document` bridges the app's `Settings` to the
+    file's — exhaustively, both ways, so a field added on one side fails to compile
+    until it is handled.
+  - **The old "card body" puzzle was miscast, and this settles it.** It was never the
+    tag escape. A row's `<sp:entr>` carries TI's **binary expression encoding**: the
+    early rows of `session1.tns` hold plain text (`8^(1/3)`), later ones hold bytes
+    such as `mRowú2Ê…` that contain literal `0x0C`, `0x0E` and `<`. No text
+    encoder can survive that, so the fix is a boundary rather than a rule: a page read
+    from a file keeps its stored bytes and is re-deflated untouched. That is why a
+    save preserves entries this project cannot decode.
+  - **Verified against the real software, both directions.** A new document the app
+    wrote opens in TI and shows an empty page
+    (`fixtures/oracle/screens/writer-app-newdocument-opened.png`); a document opened,
+    re-saved and re-opened keeps its settings and every row
+    (`writer-ours-session-opened.png`, fixture `fixtures/oracle/tns/ours-session.tns`).
+    On the running app: `6*7`, `ctrl+s`, typed `out-app.tns`, `enter` → status
+    `saved out-app.tns`, asterisk gone; `ctrl+o` on that path → `opened out-app.tns`.
+  - **One NSH gap found the hard way, worked around rather than hidden.** The platform
+    file dialog needs a control layer a Rust-only window does not have: the request is
+    sent and the `Answer` never resolves — silence, not an error (log shows the
+    request, then nothing). Open and save-as are therefore an in-app **path prompt**
+    typed with the same keypad, which also makes the flow testable without a window.
+    Marked `pending:` for an upstream report beside the numpad one.
+  - Tests 297, `fmt` and `clippy` clean.
+
 
 - **2026-12-04 — the keypad is the device's layout, measured rather than guessed.**
   Asked to make the pad match the handheld, and the honest way was to measure rather
@@ -1710,19 +1744,12 @@ Still open, in the order they will bite:
 Everything below the UI is done and every v1 app runs. What is left is a document —
 the app computes but saves nothing — and the polish around it.
 
-1. **Give the app a document.** `study-calc-tns` can read a `.tns` end to end and
-   write one byte-identically, and as of 2026-12-04 the `TIXC` tag dictionary is
-   solved, so `Document.xml` — the only entry a Calculator document needs — expands
-   and compresses byte for byte. What is missing is the join: a document the app
-   owns, opened from and saved by the shell, with its history and variables living
-   in it. This is the largest real gap left in v1 and the only one a user would
-   notice by losing work.
-2. **P5: author a card body.** `Problem1.xml` expands cleanly but does not compress
-   back (6489 → 7713 → 6479). The cause is measured and narrow: the device ends a
-   tag name only at space, `/` or `>`, so a literal `<` in card content can be read
-   as opening a tag and the bytes after it register as a name the device never
-   registered. Reads are unaffected; authoring a card is what waits. One scoped fix
-   to the name delimiter, not a format question.
+1. **The document is done** — the app owns one, and a save keeps the entries it
+   opened with. See `study-calc-tns::{doc, page, session}` and
+   `study-calc-ui::document`; the acceptance evidence is in the progress log.
+2. **P5: author entry rows.** The blocker is TI's **binary expression encoding**
+   inside `<sp:entr>`, not the tag escape (that is solved) and not a name delimiter.
+   Decoding it is what would let a *new* document carry the on-screen history.
 3. **The remaining screens**: `menu`, `trig`, and the app switcher. Catalog, variables
    and settings are the pattern; each is a pane over data a crate already has.
 4. **Page layouts** (1–4 panes).

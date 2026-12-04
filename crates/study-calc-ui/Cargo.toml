@@ -18,6 +18,7 @@ study-calc-graph = { workspace = true }
 study-calc-giac = { workspace = true }
 study-calc-keypad = { workspace = true }
 study-calc-parse = { workspace = true }
+study-calc-tns = { workspace = true }
 study-calc-value = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]

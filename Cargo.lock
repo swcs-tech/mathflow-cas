@@ -4829,6 +4829,7 @@ dependencies = [
  "study-calc-graph",
  "study-calc-keypad",
  "study-calc-parse",
+ "study-calc-tns",
  "study-calc-value",
 ]
 

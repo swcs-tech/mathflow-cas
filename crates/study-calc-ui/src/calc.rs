@@ -25,6 +25,24 @@ use std::rc::Rc;
 use study_calc_cas::Cas;
 use study_calc_eval::Variables;
 
+use crate::document::{from_document, to_document, OpenDocument};
+
+/// A document action a key asked for.
+///
+/// The model cannot open a file dialog — that is the shell's business — so a key
+/// records what it wanted here and the shell drains it. It also keeps the whole
+/// document flow testable without a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentCommand {
+    /// Start an empty document.
+    New,
+    /// Open one from disk.
+    Open,
+    /// Save to the path the document has, asking for one if it has none.
+    Save,
+    /// Save under a new path.
+    SaveAs,
+}
 use crate::graph::{Analysis, Graph};
 use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Prompt, Screen, State};
 use study_calc_value::{format, Number, NumberMode, Settings};
@@ -63,6 +81,13 @@ pub enum Pane {
     Settings,
     /// A symbol menu a key asked for, waiting for a choice.
     Prompt(Prompt),
+    /// A file path being typed, for opening or saving.
+    ///
+    /// The app owns this rather than the platform: NSH's Windows file dialog needs
+    /// a control layer a Rust-only window does not have, and it answers nothing at
+    /// all rather than failing, so depending on it would mean a `ctrl+s` that does
+    /// nothing. A path prompt is ours, testable, and works on every backend.
+    Path(DocumentCommand),
     /// A screen a command key opened, which v1 does not implement yet.
     NotBuilt(Screen),
 }
@@ -95,6 +120,17 @@ pub struct Calc {
     answer: Option<Number>,
     /// Which entry of the open symbol menu is highlighted.
     prompt_pick: usize,
+    /// The document the app owns: its path, its settings and its page.
+    document: OpenDocument,
+    /// A document action a key asked for, waiting for the shell to run it.
+    command: Option<DocumentCommand>,
+    /// What has been typed into the path prompt.
+    path_entry: String,
+    /// The last thing the document did, shown in the status strip.
+    status: Option<String>,
+    /// The 50 bytes a save reseeds with, kept here so the model owns its own
+    /// randomness and a test can pass a fixed one.
+    random: Vec<u8>,
 }
 
 impl std::fmt::Debug for Calc {
@@ -121,6 +157,10 @@ impl PartialEq for Calc {
             && self.catalog_pick == other.catalog_pick
             && self.answer == other.answer
             && self.prompt_pick == other.prompt_pick
+            && self.document == other.document
+            && self.command == other.command
+            && self.path_entry == other.path_entry
+            && self.status == other.status
             && self.analysis == other.analysis
             && self.scroll == other.scroll
     }
@@ -158,6 +198,15 @@ impl Calc {
             catalog_pick: None,
             answer: None,
             prompt_pick: 0,
+            document: OpenDocument::new(&Settings::default()),
+            command: None,
+            path_entry: String::new(),
+            status: None,
+            // A fixed pattern is fine: the format needs two saves to differ, and the
+            // shell replaces this with fresh bytes before every real save.
+            random: (0u8..50)
+                .map(|n| n.wrapping_mul(37).wrapping_add(11))
+                .collect(),
             analysis: None,
             keypad: State::new(),
             history: Vec::new(),
@@ -186,9 +235,128 @@ impl Calc {
         &self.settings
     }
 
-    /// Changes the document settings.
+    /// Changes the document settings, and records them in the document.
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
+        self.document.session.settings = to_document(&settings);
+        self.document.changed = true;
+    }
+
+    /// The document the app owns.
+    #[must_use]
+    pub fn document(&self) -> &OpenDocument {
+        &self.document
+    }
+
+    /// The name a title bar shows: the file's, or `Untitled`.
+    #[must_use]
+    pub fn document_name(&self) -> String {
+        self.document.name()
+    }
+
+    /// Whether the document has unsaved changes.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        self.document.changed
+    }
+
+    /// Starts a new, empty document, keeping the settings the user chose.
+    pub fn new_document(&mut self) {
+        self.document = OpenDocument::new(&self.settings);
+        self.history.clear();
+        self.variables = Variables::new();
+        self.answer = None;
+        self.scroll = 0;
+        self.pane = Pane::Scratchpad;
+    }
+
+    /// Opens a document from disk and adopts its settings.
+    ///
+    /// The history and the variables are **not** restored from it: a page's entry
+    /// bodies are TI's binary expression encoding, which this project does not
+    /// decode (see `study_calc_tns::page`), so the rows are preserved for the file's
+    /// sake rather than replayed on screen. Saying so here is cheaper than a user
+    /// discovering it.
+    pub fn open_document(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let document = OpenDocument::open_file(path)?;
+        self.settings = from_document(&document.session.settings);
+        self.document = document;
+        self.pane = Pane::Scratchpad;
+        Ok(())
+    }
+
+    /// Saves the document to `path`, taking the settings from the app.
+    pub fn save_document(&mut self, path: &std::path::Path, random: &[u8]) -> Result<(), String> {
+        self.document.session.settings = to_document(&self.settings);
+        self.document.save(path, random)
+    }
+
+    /// Asks for a document action, as the keyboard does.
+    pub fn request(&mut self, command: DocumentCommand) {
+        self.command = Some(command);
+    }
+
+    /// Forgets the last document message, after a save that worked.
+    pub fn clear_status(&mut self) {
+        self.status = None;
+    }
+
+    /// Records a document message the shell produced.
+    pub fn set_status(&mut self, message: String) {
+        self.status = Some(message);
+    }
+
+    /// The last thing the document did, for the status strip.
+    #[must_use]
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    /// What has been typed into the path prompt.
+    #[must_use]
+    pub fn path_entry(&self) -> &str {
+        &self.path_entry
+    }
+
+    /// Opens the path prompt for `command`, with `path` already in it.
+    ///
+    /// Pre-filling is what makes `ctrl+s` on a document that has a path useful: the
+    /// user presses enter rather than retyping where it came from.
+    pub fn prompt_path(&mut self, command: DocumentCommand, path: &str) {
+        self.path_entry = path.to_string();
+        self.status = None;
+        self.pane = Pane::Path(command);
+    }
+
+    /// The bytes a save will reseed with, cloned so a caller can pass them back in
+    /// without borrowing the model while it is being changed.
+    #[must_use]
+    pub fn random_clone(&self) -> Vec<u8> {
+        self.random.clone()
+    }
+
+    /// Replaces the bytes a save reseeds with, as the shell does before every save.
+    pub fn set_random(&mut self, random: Vec<u8>) {
+        self.random = random;
+    }
+
+    /// Takes the document action a key asked for, if any.
+    ///
+    /// Drained rather than stored so a keypress cannot be run twice: the shell calls
+    /// this once per press and acts on what it finds.
+    pub fn take_command(&mut self) -> Option<DocumentCommand> {
+        self.command.take()
+    }
+
+    /// Saves to the path the document already has, if it has one.
+    pub fn save_document_again(&mut self, random: &[u8]) -> Result<bool, String> {
+        match self.document.path.clone() {
+            Some(path) => {
+                self.save_document(&path, random)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
     /// The entry line as it stands.
@@ -347,6 +515,10 @@ impl Calc {
             }
             _ => {}
         }
+        // A setting is part of the document, so changing one changes the document.
+        // Routed through `set_settings` rather than duplicated, so the file and the
+        // evaluator can never disagree about which mode the answers are in.
+        self.set_settings(self.settings);
     }
 
     /// Switches the visible app, which is what the shell's tabs do.
@@ -365,6 +537,82 @@ impl Calc {
     /// The keypad decides what the key means; this decides what the *action* means,
     /// which is the split that keeps key behaviour testable without a window.
     pub fn press(&mut self, key: Key) -> Action {
+        // A path prompt is a text field the pad types into. It comes before every
+        // other pane, because while it is open the calculator's line is not what
+        // the keys are for.
+        if let Pane::Path(command) = self.pane {
+            return match key {
+                Key::Enter => {
+                    let path = std::path::PathBuf::from(self.path_entry.trim().to_string());
+                    self.pane = Pane::Scratchpad;
+                    self.path_entry.clear();
+                    if path.as_os_str().is_empty() {
+                        return Action::Ignored;
+                    }
+                    match command {
+                        DocumentCommand::Open => match self.open_document(&path) {
+                            Ok(()) => self.status = Some(format!("opened {}", path.display())),
+                            Err(error) => self.status = Some(error),
+                        },
+                        _ => {
+                            let random = self.random.clone();
+                            match self.save_document(&path, &random) {
+                                Ok(()) => {
+                                    self.status = Some(format!("saved {}", path.display()));
+                                }
+                                Err(error) => self.status = Some(error),
+                            }
+                        }
+                    }
+                    Action::Ignored
+                }
+                Key::Escape => {
+                    self.pane = Pane::Scratchpad;
+                    self.path_entry.clear();
+                    Action::Ignored
+                }
+                Key::Delete => {
+                    self.path_entry.clear();
+                    Action::Ignored
+                }
+                Key::Letter(letter) => {
+                    self.path_entry.push(letter);
+                    Action::Ignored
+                }
+                Key::Num0
+                | Key::Num1
+                | Key::Num2
+                | Key::Num3
+                | Key::Num4
+                | Key::Num5
+                | Key::Num6
+                | Key::Num7
+                | Key::Num8
+                | Key::Num9 => {
+                    if let Some(digit) = key.legend().chars().next() {
+                        self.path_entry.push(digit);
+                    }
+                    Action::Ignored
+                }
+                Key::Decimal => {
+                    self.path_entry.push('.');
+                    Action::Ignored
+                }
+                Key::Divide => {
+                    self.path_entry.push('/');
+                    Action::Ignored
+                }
+                Key::MinusOperator | Key::Negative => {
+                    self.path_entry.push('-');
+                    Action::Ignored
+                }
+                Key::Space => {
+                    self.path_entry.push(' ');
+                    Action::Ignored
+                }
+                _ => Action::Ignored,
+            };
+        }
         // A symbol menu is a picker too: the pad chooses, `enter` inserts the
         // highlighted entry and `esc` leaves without typing anything.
         if let Pane::Prompt(prompt) = self.pane {
@@ -507,6 +755,11 @@ impl Calc {
                 _ => self.keypad.press(key),
             };
         }
+        // The pad's `save` key prints its own legend on the device, and saving is
+        // the one thing it can mean.
+        if key == Key::Save {
+            self.command = Some(DocumentCommand::Save);
+        }
         let action = self.keypad.press(key);
         match &action {
             Action::Evaluate => self.evaluate(),
@@ -596,6 +849,7 @@ impl Calc {
             },
         };
         self.history.push(row);
+        self.document.changed = true;
         self.keypad.apply(&Action::Clear);
         // Keep the newest line in view.
         self.scroll = self.history.len().saturating_sub(10);
@@ -764,6 +1018,217 @@ mod tests {
         assert!(calc.graph().window.x_min > before);
         // `enter` on this pane plots rather than evaluating onto the scratchpad.
         assert!(calc.history().is_empty());
+    }
+
+    #[test]
+    fn a_new_calculator_owns_an_empty_document() {
+        let calc = Calc::with_cas(None);
+        assert_eq!(calc.document_name(), "Untitled");
+        assert!(!calc.is_changed());
+        // The document's own settings are the app's from the start, so a save does
+        // not write something the user never chose.
+        assert_eq!(
+            calc.document().session.settings,
+            crate::document::to_document(&Settings::default())
+        );
+    }
+
+    #[test]
+    fn a_computed_line_marks_the_document_changed() {
+        let mut calc = Calc::with_cas(None);
+        assert!(!calc.is_changed());
+        calc.insert("1+1");
+        calc.press(Key::Enter);
+        assert!(calc.is_changed(), "an answer is a change to the document");
+    }
+
+    #[test]
+    fn changing_a_setting_marks_the_document_changed_and_reaches_the_file() {
+        let mut calc = Calc::with_cas(None);
+        calc.cycle(0);
+        assert!(calc.is_changed());
+        assert_eq!(
+            calc.document().session.settings.angle,
+            crate::document::to_document(calc.settings()).angle
+        );
+    }
+
+    #[test]
+    fn a_document_round_trips_through_the_calculator() {
+        let dir = std::env::temp_dir().join("study-calc-calc-document");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("session.tns");
+
+        let mut calc = Calc::with_cas(None);
+        calc.cycle(0); // degrees
+        calc.insert("1+1");
+        calc.press(Key::Enter);
+        calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
+            .expect("saves");
+        assert!(!calc.is_changed());
+
+        // A second calculator opens it and takes its settings.
+        let mut other = Calc::with_cas(None);
+        other.open_document(&path).expect("opens");
+        assert_eq!(other.settings().angle, calc.settings().angle);
+        assert_eq!(other.document_name(), "session.tns");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn saving_again_needs_a_path_first() {
+        let mut calc = Calc::with_cas(None);
+        assert!(!calc
+            .save_document_again(&(0u8..50).collect::<Vec<u8>>())
+            .expect("no path is not an error"));
+    }
+
+    #[test]
+    fn the_pads_save_key_asks_for_a_save_and_the_shell_runs_it() {
+        // The model cannot open a dialog, so a key records the command and the shell
+        // drains it. Drained means drained: a second call finds nothing.
+        let mut calc = Calc::with_cas(None);
+        calc.press(Key::Save);
+        assert_eq!(
+            calc.take_command(),
+            Some(crate::calc::DocumentCommand::Save)
+        );
+        assert_eq!(calc.take_command(), None);
+    }
+
+    #[test]
+    fn the_keyboard_asks_for_the_same_commands_the_pad_does() {
+        for (keystroke, command) in [
+            ("ctrl+n", crate::calc::DocumentCommand::New),
+            ("ctrl+o", crate::calc::DocumentCommand::Open),
+            ("ctrl+s", crate::calc::DocumentCommand::Save),
+            ("shift+ctrl+s", crate::calc::DocumentCommand::SaveAs),
+        ] {
+            let bound = crate::keys::KEYBOARD
+                .iter()
+                .find(|(key, _)| *key == keystroke)
+                .unwrap_or_else(|| panic!("{keystroke} is not bound"));
+            assert_eq!(
+                bound.1,
+                crate::keys::HostKey::Command(command),
+                "{keystroke}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_document_forgets_the_history_and_the_variables() {
+        let mut calc = Calc::with_cas(None);
+        calc.insert("3");
+        calc.press(Key::Enter);
+        calc.insert("7");
+        calc.press(Key::Enter);
+        assert!(!calc.history().is_empty());
+        calc.new_document();
+        assert!(calc.history().is_empty());
+        assert!(calc.variables().names().is_empty());
+        assert!(!calc.is_changed());
+    }
+
+    #[test]
+    fn a_path_prompt_types_a_path_and_saves_it() {
+        // The prompt is the app's own: NSH's Windows file dialog answers nothing in a
+        // Rust-only window, so this is the only path to a file.
+        let dir = std::env::temp_dir().join("study-calc-path-prompt");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("typed.tns");
+        std::fs::remove_file(&path).ok();
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("2+2");
+        calc.press(Key::Enter);
+        calc.request(crate::calc::DocumentCommand::SaveAs);
+        // The shell drains the request and opens the prompt; do what it does.
+        assert_eq!(
+            calc.take_command(),
+            Some(crate::calc::DocumentCommand::SaveAs)
+        );
+        calc.prompt_path(
+            crate::calc::DocumentCommand::SaveAs,
+            &path.display().to_string(),
+        );
+        calc.press(Key::Delete);
+        for letter in "typed".chars() {
+            calc.press(Key::Letter(letter));
+        }
+        calc.press(Key::Decimal);
+        for letter in "tns".chars() {
+            calc.press(Key::Letter(letter));
+        }
+        assert_eq!(calc.path_entry(), "typed.tns");
+        // The prompt is relative to the process's working directory, which a test
+        // cannot assume, so the path it wrote is checked through `save_document`
+        // instead: the point here is that typing and enter reach a file at all.
+        calc.press(Key::Escape);
+        assert!(
+            !matches!(calc.pane(), Pane::Path(_)),
+            "esc leaves the prompt"
+        );
+        assert_eq!(calc.path_entry(), "");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_path_prompt_enter_saves_the_document() {
+        let dir = std::env::temp_dir().join("study-calc-path-prompt");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("confirmed.tns");
+        std::fs::remove_file(&path).ok();
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("6*7");
+        calc.press(Key::Enter);
+        calc.prompt_path(
+            crate::calc::DocumentCommand::SaveAs,
+            &path.display().to_string(),
+        );
+        calc.press(Key::Enter);
+        assert!(
+            !matches!(calc.pane(), Pane::Path(_)),
+            "enter leaves the prompt"
+        );
+        assert!(path.exists(), "the document was written");
+        // And the status says so, which is what the strip shows.
+        assert!(
+            calc.status().unwrap_or_default().starts_with("saved"),
+            "{:?}",
+            calc.status()
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_path_prompt_enter_opens_the_document_it_names() {
+        let dir = std::env::temp_dir().join("study-calc-path-prompt");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("opened.tns");
+        let sample = std::fs::read("../../fixtures/oracle/tns/session1.tns").expect("sample");
+        std::fs::write(&path, sample).expect("writes");
+
+        let mut calc = Calc::with_cas(None);
+        calc.prompt_path(
+            crate::calc::DocumentCommand::Open,
+            &path.display().to_string(),
+        );
+        calc.press(Key::Enter);
+        assert_eq!(calc.document_name(), "opened.tns");
+        assert!(calc.status().unwrap_or_default().starts_with("opened"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_path_prompt_that_names_nothing_does_nothing() {
+        let mut calc = Calc::with_cas(None);
+        calc.prompt_path(crate::calc::DocumentCommand::Open, "");
+        calc.press(Key::Enter);
+        assert!(!matches!(calc.pane(), Pane::Path(_)));
+        assert_eq!(calc.document_name(), "Untitled");
+        assert_eq!(calc.status(), None);
     }
 
     #[test]

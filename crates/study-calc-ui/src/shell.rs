@@ -183,9 +183,103 @@ fn bind_keyboard(calc: Signal<Calc>) {
                 }
                 HostKey::Backspace => model.backspace(),
                 HostKey::Text(text) => model.insert(text),
+                HostKey::Command(command) => {
+                    log::info!("key {keystroke:?} asked for {command:?}");
+                    model.request(command);
+                }
             });
+            dispatch(calc);
         });
     }
+}
+
+/// Runs a press, then whatever document action it asked for.
+///
+/// Every path that changes the model goes through here, which is what stops a
+/// `ctrl+s` typed on the keyboard behaving differently from the pad's `save` key.
+fn dispatch(calc: Signal<Calc>) {
+    let mut command = None;
+    calc.update(|model| command = model.take_command());
+    if let Some(command) = command {
+        run_document_command(calc, command);
+    }
+}
+
+/// Runs a document action: the file dialogs live here because they are the shell's.
+///
+/// The work is `spawn`ed rather than blocked on, because a modal dialog must not
+/// stop the window drawing. Each branch writes back through the signal, so the
+/// screen and the document agree once the dialog closes.
+fn run_document_command(calc: Signal<Calc>, command: crate::calc::DocumentCommand) {
+    use crate::calc::DocumentCommand;
+    match command {
+        DocumentCommand::New => calc.update(|model| model.new_document()),
+        // Open and save-as are a path prompt rather than a platform dialog. NSH's
+        // Windows dialog needs a control layer a Rust-only window does not have and
+        // answers nothing at all rather than failing (measured 2026-12-04: the
+        // request is sent and the `Answer` never resolves), so a `ctrl+s` that
+        // depended on it would simply do nothing.
+        DocumentCommand::Open => calc.update(|model| {
+            model.prompt_path(DocumentCommand::Open, "");
+        }),
+        DocumentCommand::SaveAs => {
+            // Pre-filled with where the document came from, so enter is enough.
+            let existing = calc.get().document().path.clone();
+            calc.update(|model| {
+                model.prompt_path(
+                    DocumentCommand::SaveAs,
+                    &existing
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
+                );
+            });
+        }
+        DocumentCommand::Save => {
+            // A document with a path saves straight away; one without asks for one,
+            // which is what `ctrl+s` does in every other app.
+            let random = fresh_random();
+            calc.update(|model| model.set_random(random.to_vec()));
+            let mut saved = Ok(false);
+            calc.update(|model| {
+                let random = model.random_clone();
+                saved = model.save_document_again(&random);
+            });
+            match saved {
+                Ok(true) => calc.update(|model| model.clear_status()),
+                Ok(false) => run_document_command(calc, DocumentCommand::SaveAs),
+                Err(error) => calc.update(|model| model.set_status(error)),
+            }
+        }
+    }
+}
+
+/// 50 bytes of per-save randomness: a seed and key material for each of the
+/// document's two entries.
+///
+/// The format reseeds on every save, so a writer must too; the requirement is that
+/// two saves differ, not that the bytes are unpredictable. `SystemTime` plus an
+/// address and a counter is enough for that and keeps a `rand` dependency out of an
+/// app whose engine promises determinism.
+fn fresh_random() -> [u8; 50] {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    let nanos = start.elapsed().as_nanos() as u64;
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let address = &nanos as *const u64 as u64;
+    let mut out = [0u8; 50];
+    let mut state = nanos ^ count.rotate_left(17) ^ address.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for chunk in out.chunks_mut(8) {
+        // xorshift64*: adequate to make two saves differ, and nothing more.
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let value = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        chunk.copy_from_slice(&value.to_le_bytes()[..chunk.len()]);
+    }
+    out
 }
 
 /// What a key prints. A letter key is the one case the table cannot answer.
@@ -364,7 +458,21 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
             NumberMode::Auto => "AUTO",
             NumberMode::Approximate => "APPROX",
         };
-        let base = format!("{angle}  {mode}  {} var", model.variables().names().len());
+        let document = if model.is_changed() {
+            format!("{}*", model.document_name())
+        } else {
+            model.document_name()
+        };
+        let mut base = format!(
+            "{angle}  {mode}  {} var  {document}",
+            model.variables().names().len()
+        );
+        // What the document last did — a save, an open, or why either failed. A
+        // silent failure here is a user who believes their work is saved.
+        if let Some(status) = model.status() {
+            base.push_str("   ");
+            base.push_str(status);
+        }
         match model.pane() {
             Pane::Scratchpad => base,
             Pane::Variables => format!("{base}   vars"),
@@ -379,6 +487,16 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
             }
             Pane::Settings => format!("{base}   settings"),
             Pane::Prompt(prompt) => format!("{base}   {}", prompt.title().to_lowercase()),
+            Pane::Path(_) => {
+                let what = match model.pane() {
+                    Pane::Path(crate::calc::DocumentCommand::Open) => "open",
+                    _ => "save as",
+                };
+                format!(
+                    "{what}   {}   enter to confirm, esc to cancel",
+                    model.path_entry()
+                )
+            }
             Pane::Graphs => match model.graph().curve.as_ref() {
                 Some(expression) => {
                     format!("{expression}   {}", window_label(model.graph().window))
@@ -463,6 +581,16 @@ fn screen(calc: Signal<Calc>) -> AnyElement {
                 move || matches!(calc.get().pane(), Pane::Prompt(_)),
                 move || match calc.get().pane() {
                     Pane::Prompt(prompt) => prompt_pane(calc, prompt).into_element(),
+                    _ => view().into_element(),
+                },
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || matches!(calc.get().pane(), Pane::Path(_)),
+                move || match calc.get().pane() {
+                    Pane::Path(command) => path_pane(calc, command).into_element(),
                     _ => view().into_element(),
                 },
             )
@@ -751,6 +879,53 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
         )
 }
 
+/// The path prompt: a file path being typed, which is how open and save reach a
+/// file without the platform dialog a Rust-only window cannot show.
+fn path_pane(
+    calc: Signal<Calc>,
+    command: crate::calc::DocumentCommand,
+) -> impl IntoElement + use<> {
+    let title = match command {
+        crate::calc::DocumentCommand::Open => "Open",
+        _ => "Save as",
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view()
+                .px(px(10.0))
+                .py(px(6.0))
+                .child(text(title).text_size(px(13.0))),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view().px(px(10.0)).py(px(8.0)).child(
+                text(move || {
+                    let typed = calc.get().path_entry().to_string();
+                    if typed.is_empty() {
+                        "type a path".to_string()
+                    } else {
+                        typed
+                    }
+                })
+                .text_size(px(14.0))
+                .text_color(move || theme().foreground),
+            ),
+        )
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text("enter to confirm; esc leaves")
+                    .text_size(px(11.0))
+                    .text_color(move || theme().muted_foreground),
+            ),
+        )
+}
+
 /// Doc → Settings: the document's own settings, one press per value.
 fn settings_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
     let rows = move || {
@@ -1024,6 +1199,7 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 calc.update(|model| {
                     model.press(key);
                 });
+                dispatch(calc);
             })
             .child(
                 text(key.legend())
@@ -1045,6 +1221,7 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
             calc.update(|model| {
                 model.press(Key::Center);
             });
+            dispatch(calc);
         });
     view()
         .flex_col()
