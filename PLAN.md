@@ -528,33 +528,35 @@ Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
 `shell-graph-analysis.png`, `shell-catalog.png`, `shell-variables.png`,
 `shell-pad-keys.png`, `shell-narrow.png`.
 
-**The numpad's `+ - * /` do not work, and the earlier "upstream" note was too
-generous to NSH and too vague about the fix.** Measured 2026-12-04: `VK_ADD`,
-`VK_SUBTRACT`, `VK_MULTIPLY` and `VK_DIVIDE` type nothing, while numpad digits do.
+**The numpad's `+ - * /` work — by vendoring `nsh-core` with a five-key patch.**
+Measured 2026-12-04: `VK_ADD`, `VK_SUBTRACT`, `VK_MULTIPLY` and `VK_DIVIDE` typed
+nothing, while the numpad's digits did. Two causes, both in NSH 0.8:
 
-- A *binding* can never name them: `Key` (which `Keystroke` matches on) has no
-  keypad-operator variant, `Key::from_virtual_key` stops at `0x69`, and `parse_key`
-  takes only named keys, F-keys and single characters.
-- The data **is** there, so it is not an upstream data gap: `KeyEvent::code` carries
-  `"NumpadAdd"` from the backend's scan-code table and `on_key_down` delivers the
-  whole event. I had claimed otherwise and was wrong.
-- What actually blocks it is routing. A key transition goes to the focused view, else
-  the window's root view, and `Keymap::key_path` walks the *declarative* root — not
-  the view an `app_window()` content closure returns. Attaching `on_key_down` there
-  receives nothing (measured: zero events while typing still worked); adding
-  `capture_keys(KeyCapture::All)` to make it the target consumes every key, so typing
-  stops entirely (also measured). Fixing it needs a focusable surface that owns the
-  keyboard and forwards raw codes — a shell restructure.
+- **A binding could never name them.** `Key` has no keypad-operator variant,
+  `Key::from_virtual_key` covers `0x60..=0x69` and stops, and `parse_key` accepts only
+  `NAMED`, `f1..f24` and single US-layout characters.
+- **The raw data was there all along** — `KeyEvent::code` carries `"NumpadAdd"` from
+  the backend's scan-code table — so the earlier "upstream data gap" claim was wrong.
+  What blocked the listener route was *routing*: `Keymap::key_path` walks the
+  declarative root rather than the view an `app_window()` content closure returns, so
+  a listener there never fires (measured), while `capture_keys(All)` makes it fire by
+  eating every keystroke (also measured).
 
-**Status: `pending:` deferred for an outside review, 2026-12-04.** The question is
-being put to a Rust reader rather than guessed at: *how does a focused view inside an
-`app_window()`'s content root receive raw key codes without capturing — and therefore
-breaking — ordinary typing?* Haiku underneath: is `on_key_down` on the content root
-meant to fire at all; is `KeyCapture` the only way to become the target; is a
-focusable leaf that forwards `event.code` the right shape. `keys.rs` carries the same
-marker at the top, so the gap is visible from the code as well as from here. Until an
-answer arrives the numpad's operators do nothing and the main keyboard's `+ - * /`
-are the only route — a known gap, not a silent bug.
+**The fix taken:** `vendor/nsh-core` is upstream 0.8.0 plus exactly one thing —
+`Key::{NumpadAdd, NumpadSubtract, NumpadMultiply, NumpadDivide, NumpadDecimal}`, their
+virtual-key / HID / Android codes, and the `numpadadd`-style `NAMED` spellings. One
+`[patch.crates-io]` line in the workspace `Cargo.toml`; `LICENSE-NOTICE.md` beside the
+copy states what changed, why, and how to delete it. `keys.rs` binds the five, and
+three tests there (`keys::numpad::*`) assert through NSH's own public API that the patch
+is in effect — they fail if the `[patch]` line is dropped or upstream moves.
+
+Verified on the running app with real virtual keys: numpad `1 2 * 3 / 2 - 1 + 5 . 5`
+`enter` → `12 × 3/2 − 1 + 5.5` with the answer `22.5`.
+
+The `pending:` marker is **cleared**: this is no longer waiting on anybody. The patch is
+still offered upstream (`docs/nsh-issue-numpad.md`), and if upstream ships the same
+variants the vendoring is a deletion plus renaming five spellings — both recorded in
+`LICENSE-NOTICE.md`.
 
 **Not built, in the order it will bite.**
 
@@ -681,7 +683,6 @@ Still open, in the order they will bite:
 | `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
-| **numpad `+ - * /` do nothing** (`pending:` outside review, 2026-12-04) | not a data gap — `KeyEvent::code` carries `NumpadAdd` — but a routing one: a key goes to the focused view or the window root, and `Keymap::key_path` walks the declarative root, so a listener on an `app_window()` content root never fires, while `capture_keys(All)` fires it and eats every keystroke. Needs an answer on the right shape before code: a focusable leaf forwarding raw codes, most likely |
 
 ## Progress log
 

@@ -9,38 +9,22 @@
 //! character typed with Shift is written `shift+8` (the `8` key with Shift), not as
 //! the character itself.
 //!
-//! **The numpad's operators cannot be bound, and it is not for lack of a raw
-//! event.** Measured on this build (NSH 0.8): `VK_ADD` (`0x6B`), `VK_SUBTRACT`
-//! (`0x6D`), `VK_MULTIPLY` (`0x6A`) and `VK_DIVIDE` (`0x6F`) type nothing, while the
-//! numpad's digits (`0x60..=0x69`) do. The reason is in the two halves of NSH:
+//! **The numpad's operators work, by way of a vendored `nsh-core`.** NSH 0.8 cannot
+//! express them: `Key` has no keypad-operator variant, `Key::from_virtual_key` maps the
+//! keypad's digits (`0x60..=0x69`) and stops, and `parse_key` has no spelling that could
+//! reach them — so no binding can match `VK_ADD`.
 //!
-//! - `Keystroke` binding matches on [`nsh_core::keymap::Key`], and `Key` has no
-//!   keypad-operator variant; `Key::from_virtual_key` stops at `0x69`, and
-//!   `parse_key` accepts only named keys, `f1`..`f24` and single characters. So a
-//!   *binding* can never name those four keys.
-//! - The raw `code` **is** available — `KeyEvent::code` carries `"NumpadAdd"` and
-//!   friends from the backend's scan-code table, and `on_key_down` delivers the whole
-//!   `KeyEvent`. So a listener could read them.
+//! `vendor/nsh-core` is upstream 0.8.0 plus exactly that: five `Key` variants
+//! (`NumpadAdd`/`Subtract`/`Multiply`/`Divide`/`Decimal`), their virtual-key, HID and
+//! Android codes, and the `numpadadd`-style spellings. The workspace patches it in with
+//! one `[patch.crates-io]` line. `LICENSE-NOTICE.md` beside it states what changed and
+//! how to remove it; the patch is offered upstream as described in
+//! `docs/nsh-issue-numpad.md`.
 //!
-//! What blocks that route is routing, not data: a key transitions to the *focused*
-//! view, or else to the window's root view, and the listener has to be on that path
-//! (`Keymap::key_path` walks the declarative root, not the view an `app_window()`
-//! content closure returns). Attaching `on_key_down` to the content root works and
-//! **receives nothing**; adding `capture_keys(KeyCapture::All)` to make the root the
-//! target consumes every key, so typing stops. Getting the four operators this way
-//! needs a focusable surface that holds the keyboard and forwards raw codes — a
-//! shell restructure, not a table entry.
-//!
-//! Typing `+ * / -` on the main keyboard works; on the numpad it does nothing today.
-//!
-//! `pending:` the routing fix is **deferred for an outside review** (asked
-//! 2026-12-04): the question put to the Rust reader is *how a focused view inside an
-//! `app_window()`'s content root receives raw key codes without capturing, and thus
-//! breaking, ordinary typing* — specifically whether `on_key_down` on the content
-//! root is meant to fire at all, whether `KeyCapture` is the only way to become the
-//! target, and whether a focusable leaf that forwards `event.code` is the right
-//! shape. Upgrade this when an answer arrives; until then only the main keyboard's
-//! operators work, and that is a known gap rather than a bug.
+//! Worth keeping separate in the table: `numpadmultiply` and `shift+8` are **different
+//! keys**, and so are `numpaddecimal` and `.` — a comma-decimal layout types a different
+//! character on each. Both spellings map to the same device key here, which is what a
+//! calculator wants, but the binding layer keeps them distinct.
 
 use study_calc_keypad::Key;
 
@@ -75,12 +59,19 @@ pub const KEYBOARD: &[(&str, HostKey)] = &[
     ("8", HostKey::Device(Key::Num8)),
     ("9", HostKey::Device(Key::Num9)),
     (".", HostKey::Device(Key::Decimal)),
+    ("numpaddecimal", HostKey::Device(Key::Decimal)),
     // `+` is Shift with the `=` key on a US layout, and NSH matches bindings
     // by *virtual key*: `"plus"` would name the unshifted key, so it is `shift+=`.
     ("shift+=", HostKey::Device(Key::Plus)),
     ("-", HostKey::Device(Key::MinusOperator)),
     ("shift+8", HostKey::Device(Key::Multiply)),
     ("/", HostKey::Device(Key::Divide)),
+    // The keypad's operators, which type no character and so need their own names.
+    // These spellings come from the vendored `nsh-core` — see `vendor/nsh-core/LICENSE-NOTICE.md`.
+    ("numpadadd", HostKey::Device(Key::Plus)),
+    ("numpadsubtract", HostKey::Device(Key::MinusOperator)),
+    ("numpadmultiply", HostKey::Device(Key::Multiply)),
+    ("numpaddivide", HostKey::Device(Key::Divide)),
     ("shift+6", HostKey::Device(Key::Power)),
     ("shift+9", HostKey::Device(Key::LeftParen)),
     ("shift+0", HostKey::Device(Key::RightParen)),
@@ -276,5 +267,95 @@ mod hit_testing {
         // be a picture.
         assert!(SHELL.contains(".on_press(move || {"));
         assert!(SHELL.contains("model.press(key)"));
+    }
+}
+
+#[cfg(test)]
+mod numpad {
+    //! The vendored patch, proved from the app side.
+    //!
+    //! The vendored crate is patched in rather than a workspace member (upstream's
+    //! own tests need fixtures and dev-dependencies this workspace has no business
+    //! carrying), so its behaviour is asserted *here*, through the same public API
+    //! the app uses. If the `[patch.crates-io]` line were dropped or upstream
+    //! reversed, these fail.
+
+    use super::*;
+
+    /// The five keypad keys, by the spelling the table uses and the virtual key
+    /// Windows reports for them.
+    const PAD: &[(&str, u16, nsh_core::keymap::Key)] = &[
+        ("numpadadd", 0x6B, nsh_core::keymap::Key::NumpadAdd),
+        (
+            "numpadsubtract",
+            0x6D,
+            nsh_core::keymap::Key::NumpadSubtract,
+        ),
+        (
+            "numpadmultiply",
+            0x6A,
+            nsh_core::keymap::Key::NumpadMultiply,
+        ),
+        ("numpaddivide", 0x6F, nsh_core::keymap::Key::NumpadDivide),
+        ("numpaddecimal", 0x6E, nsh_core::keymap::Key::NumpadDecimal),
+    ];
+
+    #[test]
+    fn the_vendored_crate_reaches_the_keypads_operators() {
+        // What NSH 0.8 cannot do: name these keys at all.
+        for (name, vk, key) in PAD {
+            assert_eq!(
+                nsh_core::keymap::Key::from_virtual_key(*vk),
+                Some(*key),
+                "{vk:#x} is not mapped — the vendoring is not in effect"
+            );
+            assert_eq!(
+                key.virtual_key(),
+                Some(*vk),
+                "{key:?} does not answer its own virtual key"
+            );
+            let parsed = nsh_core::keymap::Keystroke::parse_with(name, false)
+                .unwrap_or_else(|error| panic!("{name:?} does not parse: {error}"));
+            assert_eq!(parsed.key, *key, "{name:?} names the wrong key");
+        }
+    }
+
+    #[test]
+    fn every_numpad_binding_is_spelt_and_reaches_the_device() {
+        // The table half: each keypad key the app binds is a spelling NSH parses,
+        // and it lands on the device key the number pad's own button has.
+        for (name, target) in [
+            ("numpadadd", Key::Plus),
+            ("numpadsubtract", Key::MinusOperator),
+            ("numpadmultiply", Key::Multiply),
+            ("numpaddivide", Key::Divide),
+            ("numpaddecimal", Key::Decimal),
+        ] {
+            let bound = KEYBOARD
+                .iter()
+                .find(|(keystroke, _)| *keystroke == name)
+                .unwrap_or_else(|| panic!("{name} is not bound"));
+            assert_eq!(bound.1, HostKey::Device(target), "{name}");
+            nsh_core::keymap::Keystroke::parse_with(name, false)
+                .unwrap_or_else(|error| panic!("{name:?} does not parse: {error}"));
+        }
+    }
+
+    #[test]
+    fn a_numpad_key_is_not_the_main_keyboards_key() {
+        // The distinction the patch exists to preserve: `*` and numpad `*` are two
+        // physical keys. They map to the same *device* key here, which is what a
+        // calculator wants, but they must not be the same keystroke — if they were,
+        // the binding table would be rejecting one of them as a duplicate.
+        let star = nsh_core::keymap::Keystroke::parse_with("shift+8", false).expect("parses");
+        let pad = nsh_core::keymap::Keystroke::parse_with("numpadmultiply", false).expect("parses");
+        assert_ne!(star, pad);
+        assert_ne!(star.key, pad.key);
+        // `shift+8` is the `8` key *with Shift* — NSH matches the key underneath
+        // plus the modifier, not the character it types. That is the same trap the
+        // `plus`/`=` collision came from, so it is worth pinning.
+        assert_eq!(star.key, nsh_core::keymap::Key::Char('8'));
+        assert!(star.modifiers.shift);
+        assert!(!pad.modifiers.shift);
     }
 }

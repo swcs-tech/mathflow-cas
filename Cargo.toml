@@ -24,6 +24,12 @@ study-calc-parse = { path = "crates/study-calc-parse", version = "0.1.0" }
 study-calc-tns = { path = "crates/study-calc-tns", version = "0.1.0" }
 study-calc-value = { path = "crates/study-calc-value", version = "0.1.0" }
 
+# `vendor/nsh-core` is upstream 0.8.0 plus the keypad-operator keys NSH cannot
+# express; see `vendor/nsh-core/LICENSE-NOTICE.md`. One entry, so removing the
+# vendoring is a deletion and this line.
+[patch.crates-io]
+nsh-core = { path = "vendor/nsh-core" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
