@@ -256,9 +256,67 @@ fn cas_command(name: &str) -> Option<Command> {
         .filter(|_| function(name).is_none())
 }
 
+/// The document's variables: a name and the value stored under it.
+///
+/// A borrowed slice rather than a map, so graphing can bind `x` once and sample a
+/// curve without allocating. Names are matched exactly, and a binding shadows a
+/// constant of the same name — which is what the device's `π := 3` does.
+#[derive(Clone, Debug, Default)]
+pub struct Scope<'a> {
+    bindings: Vec<(&'a str, Number)>,
+}
+
+impl<'a> Scope<'a> {
+    /// A scope with one name bound.
+    #[must_use]
+    pub fn of(name: &'a str, value: Number) -> Self {
+        Scope {
+            bindings: vec![(name, value)],
+        }
+    }
+
+    /// The value stored under `name`, if any.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Number> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|(known, _)| *known == name)
+            .map(|(_, value)| value)
+    }
+
+    /// Stores `value` under `name`, replacing an earlier binding of it.
+    pub fn set(&mut self, name: &'a str, value: Number) {
+        self.bindings.retain(|(known, _)| *known != name);
+        self.bindings.push((name, value));
+    }
+
+    /// The names bound here, in the order they were first stored.
+    #[must_use]
+    pub fn names(&self) -> Vec<&'a str> {
+        self.bindings.iter().map(|(name, _)| *name).collect()
+    }
+}
+
+/// Evaluates a parsed expression with variable bindings in scope.
+///
+/// `evaluate_in(expr, settings, &Scope::of("x", Number::approx(0.5)))` answers the
+/// value of the expression at `x = 0.5`, which is what sampling a graph needs.
+pub fn evaluate_in(
+    expression: &Expr,
+    settings: &Settings,
+    scope: &Scope<'_>,
+) -> Result<Number, EvalError> {
+    finish(evaluate_exact(expression, settings, scope)?, settings)
+}
+
 /// Evaluates a parsed expression under `settings`.
 pub fn evaluate(expression: &Expr, settings: &Settings) -> Result<Number, EvalError> {
-    let value = evaluate_exact(expression, settings)?;
+    evaluate_in(expression, settings, &Scope::default())
+}
+
+/// The finishing step both entry points share.
+fn finish(value: Number, settings: &Settings) -> Result<Number, EvalError> {
     let value = match settings.mode {
         // A truth value has no decimal form, so Approximate leaves it alone:
         // `isPrime(2)` is `true` in every mode (the device is unmeasured here,
@@ -281,13 +339,17 @@ fn is_truth_value(expression: &Expr) -> bool {
     matches!(expression, Expr::Name(name) if name == "true" || name == "false")
 }
 
-fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, EvalError> {
+fn evaluate_exact(
+    expression: &Expr,
+    settings: &Settings,
+    scope: &Scope,
+) -> Result<Number, EvalError> {
     match expression {
         Expr::Literal(literal) => Ok(literal.as_number(settings.mode.reads_decimals_exactly())),
-        Expr::Neg(inner) => Ok(evaluate_exact(inner, settings)?.neg()),
+        Expr::Neg(inner) => Ok(evaluate_exact(inner, settings, scope)?.neg()),
         Expr::Bin(op, left, right) => {
-            let left = evaluate_exact(left, settings)?;
-            let right = evaluate_exact(right, settings)?;
+            let left = evaluate_exact(left, settings, scope)?;
+            let right = evaluate_exact(right, settings, scope)?;
             match op {
                 BinOp::Add | BinOp::Sub => {
                     if let (Some(a), Some(b)) = (left.as_quantity(), right.as_quantity()) {
@@ -316,14 +378,17 @@ fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, Eval
             }
             let values = args
                 .iter()
-                .map(|arg| evaluate_exact(arg, settings))
+                .map(|arg| evaluate_exact(arg, settings, scope))
                 .collect::<Result<Vec<_>, _>>()?;
             call(name, &values, settings)
         }
-        Expr::Name(name) => constant(name, settings),
+        Expr::Name(name) => scope
+            .get(name)
+            .cloned()
+            .map_or_else(|| constant(name, settings), Ok),
         Expr::List(items) => items
             .iter()
-            .map(|item| evaluate_exact(item, settings))
+            .map(|item| evaluate_exact(item, settings, scope))
             .collect::<Result<Vec<_>, _>>()
             .map(Number::List),
         Expr::Matrix(rows) => {
@@ -331,7 +396,7 @@ fn evaluate_exact(expression: &Expr, settings: &Settings) -> Result<Number, Eval
             for row in rows {
                 evaluated.push(
                     row.iter()
-                        .map(|cell| evaluate_exact(cell, settings))
+                        .map(|cell| evaluate_exact(cell, settings, scope))
                         .collect::<Result<Vec<_>, _>>()?,
                 );
             }

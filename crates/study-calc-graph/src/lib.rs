@@ -19,8 +19,15 @@
 
 #![deny(missing_docs)]
 
+pub mod plots;
+
+pub use plots::{
+    box_summary, box_zoom, histogram, inflection, shade, zoom_data, BoxSummary, Parametric, Polar,
+    Relation, Scatter, Sequence, StatPlot,
+};
+
 use num_traits::ToPrimitive;
-use study_calc_eval::evaluate;
+use study_calc_eval::{evaluate_in, Scope};
 use study_calc_parse::Expr;
 use study_calc_value::{Number, Settings};
 
@@ -141,14 +148,10 @@ impl<'a> Curve<'a> {
 
     /// The value at `x`, or `None` where the device would plot nothing (a pole,
     /// a root of a negative, a symbolic answer).
-    ///
-    /// `shortcut: the variable is substituted by rebuilding the tree per sample,
-    /// which is fine for 600 samples and wrong for a 60 fps trace drag; a real
-    /// variable binding in the evaluator (P2's scope) replaces it.`
     #[must_use]
     pub fn at(&self, x: f64) -> Option<f64> {
-        let substituted = substitute(self.expression, "x", x);
-        match evaluate(&substituted, &self.settings) {
+        let scope = Scope::of("x", Number::approx(x));
+        match evaluate_in(self.expression, &self.settings, &scope) {
             Ok(Number::Exact(rational)) => rational.to_f64(),
             Ok(Number::Approx(value)) => Some(value),
             // A symbol, a complex value, a list or a matrix has no single y.
@@ -159,42 +162,6 @@ impl<'a> Curve<'a> {
             | Ok(Number::Matrix(_))
             | Err(_) => None,
         }
-    }
-}
-
-/// Replaces `x` with a numeric literal everywhere in the tree.
-fn substitute(expression: &Expr, variable: &str, x: f64) -> Expr {
-    let literal = Expr::Literal(study_calc_value::Literal::Decimal(format!("{x}")));
-    match expression {
-        Expr::Name(name) if name == variable => literal,
-        Expr::Name(_) | Expr::Literal(_) => expression.clone(),
-        Expr::Neg(inner) => Expr::Neg(Box::new(substitute(inner, variable, x))),
-        Expr::Bin(op, left, right) => Expr::Bin(
-            *op,
-            Box::new(substitute(left, variable, x)),
-            Box::new(substitute(right, variable, x)),
-        ),
-        Expr::Call(name, args) => Expr::Call(
-            name.clone(),
-            args.iter()
-                .map(|arg| substitute(arg, variable, x))
-                .collect(),
-        ),
-        Expr::List(items) => Expr::List(
-            items
-                .iter()
-                .map(|item| substitute(item, variable, x))
-                .collect(),
-        ),
-        Expr::Matrix(rows) => Expr::Matrix(
-            rows.iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|cell| substitute(cell, variable, x))
-                        .collect()
-                })
-                .collect(),
-        ),
     }
 }
 

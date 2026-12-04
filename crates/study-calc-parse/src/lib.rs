@@ -73,6 +73,10 @@ enum Token {
     /// `;`, between a matrix's rows.
     Semicolon,
     Comma,
+    /// `→`: the value on the left is stored under the name on the right.
+    Assign,
+    /// `:=`: the name follows, then the value.
+    Store,
     End,
 }
 
@@ -97,6 +101,8 @@ impl Token {
             Token::RightBrace => "}".into(),
             Token::RightParen => ")".into(),
             Token::Comma => ",".into(),
+            Token::Assign => "→".into(),
+            Token::Store => ":=".into(),
             Token::End => "end of input".into(),
         }
     }
@@ -143,15 +149,17 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
                 tokens.push(Token::Plus);
                 index += 1;
             }
-            '-' => {
+            // The keypad inserts the typographic glyphs, so the lexer reads them
+            // as the operations they are: `×` is `*`, `÷` is `/`, `−` is `-`.
+            '-' | '−' => {
                 tokens.push(Token::Minus);
                 index += 1;
             }
-            '*' => {
+            '*' | '×' => {
                 tokens.push(Token::Star);
                 index += 1;
             }
-            '/' => {
+            '/' | '÷' => {
                 tokens.push(Token::Slash);
                 index += 1;
             }
@@ -230,6 +238,16 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
             }
             ';' => {
                 tokens.push(Token::Semicolon);
+                index += 1;
+            }
+            // `:=`, which the device accepts in front of the name: `:=x 3`.
+            ':' if chars.get(index + 1) == Some(&'=') => {
+                tokens.push(Token::Store);
+                index += 2;
+            }
+            // `→`, the device's own store sign.
+            '→' => {
+                tokens.push(Token::Assign);
                 index += 1;
             }
             '}' => {
@@ -582,17 +600,74 @@ impl Parser {
 
 /// Reads `input` as the device would.
 pub fn parse(input: &str) -> Result<Expr, ParseError> {
+    let (value, target) = parse_statement(input)?;
+    match target {
+        // A store parses as a value; callers that care about the name use
+        // `parse_statement` instead.
+        Some(name) => Ok(Expr::Bin(
+            BinOp::Mul,
+            Box::new(Expr::Name(name)),
+            Box::new(value),
+        )),
+        None => Ok(value),
+    }
+}
+
+/// Reads a whole entry line: a value, and the variable it is stored under.
+///
+/// `x := 3` and `3 → x` are the same statement. `parse` keeps answering just the
+/// value so every existing caller is unchanged; the app uses this one to see the
+/// store and write it into the document's variables.
+pub fn parse_statement(input: &str) -> Result<(Expr, Option<String>), ParseError> {
     let tokens = lex(input)?;
     let mut parser = Parser {
         tokens,
         index: 0,
         depth: 0,
     };
-    let expression = parser.parse_sum()?;
+    // `:=x 3`: the store sign comes first, as it does when typed on a keyboard.
+    if *parser.peek() == Token::Store {
+        parser.advance();
+        let name = match parser.peek().clone() {
+            Token::Name(name) if is_variable_name(&name) => {
+                parser.advance();
+                name
+            }
+            token => return Err(ParseError::UnexpectedToken(token.describe())),
+        };
+        let value = parser.parse_sum()?;
+        return match parser.peek() {
+            Token::End => Ok((value, Some(name))),
+            token => Err(ParseError::UnexpectedToken(token.describe())),
+        };
+    }
+    let value = parser.parse_sum()?;
+    if *parser.peek() == Token::Assign {
+        parser.advance();
+        let name = match parser.peek().clone() {
+            Token::Name(name) if is_variable_name(&name) => {
+                parser.advance();
+                name
+            }
+            token => return Err(ParseError::UnexpectedToken(token.describe())),
+        };
+        return match parser.peek() {
+            Token::End => Ok((value, Some(name))),
+            token => Err(ParseError::UnexpectedToken(token.describe())),
+        };
+    }
     match parser.peek() {
-        Token::End => Ok(expression),
+        Token::End => Ok((value, None)),
         token => Err(ParseError::UnexpectedToken(token.describe())),
     }
+}
+
+/// Whether a name can be stored under on the device: a single letter, and not one
+/// of the reserved constants.
+fn is_variable_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    matches!((characters.next(), characters.next()), (Some(c), None) if c.is_alphabetic())
+        && !matches!(name, "e" | "i" | "pi")
 }
 
 #[cfg(test)]

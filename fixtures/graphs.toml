@@ -1,0 +1,184 @@
+# A graph fixture file: the P3 gate.
+
+# Each block describes one graph analysis the device's Graphs app performs, with
+# the tolerance the answer is checked inside. `near` is absolute unless `relative`
+# says otherwise; the device itself shows 12 significant digits under `Float`, so
+# anything at or past `1e-9` is far inside what a user can read off the screen.
+#
+# Field meanings:
+#   expression, second   the curve(s), parsed by the entry grammar
+#   window               x_min, x_max, y_min, y_max
+#   angle                deg | rad | grad (document setting)
+#   check                "zero" | "intersect" | "minimum" | "maximum" | "slope" |
+#                        "integral" | "inflection" | "sample" | "fit"
+#   from, to             the bracket for zero / intersect / extrema / integral
+#   at                   the point for slope / sample
+#   steps                Simpson steps for integral, sample count for sample
+#   near                 the expected value
+#   tolerance            the allowed absolute error (default 1e-9)
+
+# --- zeros ------------------------------------------------------------------
+
+[[case]]
+check = "zero"
+expression = "x^2 - 4"
+from = 0
+to = 10
+near = 2.0
+
+[[case]]
+check = "zero"
+expression = "x^2 - 4"
+from = -10
+to = 0
+near = -2.0
+
+[[case]]
+check = "zero"
+expression = "sin(x)"
+from = 3
+to = 4
+near = 3.14159265358979
+tolerance = 1e-9
+
+# An exact answer reached numerically must still land on the integer.
+[[case]]
+check = "zero"
+expression = "2x - 6"
+from = 0
+to = 10
+near = 3.0
+
+# --- intersections ----------------------------------------------------------
+
+[[case]]
+check = "intersect"
+expression = "x"
+second = "x^2"
+from = 0.5
+to = 1.5
+near = 1.0
+
+[[case]]
+check = "intersect"
+expression = "sin(x)"
+second = "cos(x)"
+from = 0
+to = 1.5
+near = 0.785398163397448
+
+# --- extrema ----------------------------------------------------------------
+
+[[case]]
+check = "minimum"
+expression = "x^2"
+from = -2
+to = 2
+near = 0.0
+
+[[case]]
+check = "maximum"
+expression = "-(x-1)^2 + 3"
+from = -2
+to = 4
+near = 3.0
+
+[[case]]
+check = "minimum"
+expression = "cos(x)"
+from = 0
+to = 7
+near = -1.0
+
+# A pole is not an extremum: the window either side of it must still answer.
+[[case]]
+check = "minimum"
+expression = "x^2 + 1/x"
+from = 0.2
+to = 3
+near = 1.8898815748423
+tolerance = 1e-6
+
+# --- slope ------------------------------------------------------------------
+
+[[case]]
+check = "slope"
+expression = "x^2"
+at = 3.0
+near = 6.0
+
+[[case]]
+check = "slope"
+expression = "sin(x)"
+at = 0.0
+near = 1.0
+tolerance = 1e-8
+
+# --- integrals --------------------------------------------------------------
+
+[[case]]
+check = "integral"
+expression = "x^2"
+from = 0
+to = 1
+steps = 1000
+near = 0.333333333333333
+tolerance = 1e-9
+
+[[case]]
+check = "integral"
+expression = "sin(x)"
+from = 0
+to = 3.14159265358979
+steps = 1000
+near = 2.0
+tolerance = 1e-9
+
+# --- inflections ------------------------------------------------------------
+
+[[case]]
+check = "inflection"
+expression = "x^3"
+from = -2
+to = 2
+near = 0.0
+tolerance = 1e-3
+
+[[case]]
+check = "inflection"
+expression = "x^3 - 3x"
+from = -3
+to = 3
+near = 0.0
+tolerance = 1e-3
+
+# --- sampling ---------------------------------------------------------------
+
+# `sin(x)` sampled on the standard window must hit its own value at each sample,
+# which is the guard that the graph samples the curve it claims to.
+[[case]]
+check = "sample"
+expression = "sin(x)"
+window = { x_min = -10.0, x_max = 10.0, y_min = -10.0, y_max = 10.0 }
+at = 0.0
+near = 0.0
+
+[[case]]
+check = "sample"
+expression = "sin(x)"
+angle = "deg"
+window = { x_min = 0.0, x_max = 180.0, y_min = -2.0, y_max = 2.0 }
+at = 90.0
+near = 1.0
+
+# --- fit --------------------------------------------------------------------
+
+# `ZoomFit` keeps the x range and frames the y values it was given. `y = x`
+# sampled over x in [0, 2] spans y in [0, 2]; the margin is 10 % of the span with
+# a floor of 0.5, so the height is 2 + 2·0.5 = 3. The floor is what keeps a
+# near-flat curve from filling the screen with a magnified line.
+[[case]]
+check = "fit"
+expression = "x"
+window = { x_min = 0.0, x_max = 2.0, y_min = -10.0, y_max = 10.0 }
+near = 3.0

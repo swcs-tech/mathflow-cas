@@ -2,8 +2,10 @@
 //! radicals, and unnormalised eigenvectors rather than unit ones.
 //!
 //! The device answers decimals and unit-norm columns; that is measured, and it is
-//! *not* what this module produces, by decision (`decision.md`, Q1 = B). Two
-//! sub-decisions are still pending there, and both are marked below.
+//! *not* what this module produces, by decision (`decision.md`, Q1 = B). Both
+//! sub-decisions are now decided: a vector's sign is fixed by the first non-zero
+//! component being positive, and a defective matrix is an error rather than the
+//! device's duplicate column with `1.E-15` of noise.
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -276,9 +278,8 @@ fn eigenvectors(
     settings: &Settings,
 ) -> Result<Number, EvalError> {
     let discriminant = (a + d) * (a + d) - 4 * (a * d - b * c);
-    // pending: Q1 asks which error a defective matrix returns. The device answers
-    // duplicate columns plus `1.E-15` of noise, which is not an answer; this is
-    // the proposal, recorded in `decision.md` under "Two sub-items of Q1".
+    // Decided (Q1): the device answers duplicate columns plus `1.E-15` of noise,
+    // which is not an answer, so a defective matrix is refused instead.
     if discriminant == 0 && (b != 0 || c != 0) {
         return Err(EvalError::NotDiagonalisable);
     }
@@ -319,8 +320,8 @@ fn eigenvector(a: i64, b: i64, c: i64, d: i64, lambda: &Surd) -> (Surd, Surd) {
         let offset = lambda.sub(&whole(d));
         (offset.scale(&two), Surd::integer(2 * c))
     };
-    // pending: Q1 proposes "the smallest positive rational scaling that clears
-    // the denominators, then the first non-zero component positive".
+    // Decided (Q1): the smallest positive rational scaling that clears the
+    // denominators, then the first non-zero component positive.
     let divided = divide_by_shared_factor(&taken);
     if first_sign(&divided) < 0 {
         return (divided.0.negate(), divided.1.negate());
@@ -442,7 +443,7 @@ mod tests {
         let settings = Settings::default();
         let complex = study_calc_parse::parse("eigVl([0,-1;1,0])").expect("parses");
         assert_eq!(native_eigen(&complex, &settings), Err(EvalError::NonReal));
-        // pending: the error a defective matrix returns is the Q1 proposal.
+        // Decided (Q1): a defective matrix is refused, and its values are still fine.
         let defective = study_calc_parse::parse("eigVc([1,1;0,1])").expect("parses");
         assert_eq!(
             native_eigen(&defective, &settings),

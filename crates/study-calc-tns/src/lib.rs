@@ -13,14 +13,38 @@
 //! 3. There is no end-of-central-directory record; the file simply ends after the
 //!    central directory, whose entries point back at the local headers.
 //!
-//! Reading the container is therefore independent of decrypting a payload, and it
-//! is the half a writer has to reproduce first.
+//! Reading the container is independent of decrypting a payload, and it is the
+//! half a writer has to reproduce first.
+//!
+//! What a caller does with one entry:
+//!
+//! ```
+//! use study_calc_tns::{decrypt_body, decrypt_header, expand_tixc, read};
+//!
+//! let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/oracle/tns/session1.tns");
+//! let document = std::fs::read(path).expect("sample");
+//! let tns = read(&document).expect("a .tns document");
+//! let payload = tns.entries[0].bytes(&document);
+//! let header = decrypt_header(payload).expect("a key header");
+//! let compressed = decrypt_body(payload, &header).expect("a decryptable body");
+//! // `compressed` is still raw deflate; the caller inflates it, then expands tags.
+//! let _ = (compressed, expand_tixc);
+//! ```
 
 #![deny(missing_docs)]
 
+pub mod document;
 pub mod payload;
+pub mod tixc;
+pub mod write;
 
-pub use payload::{decrypt_header, KeyHeader, HEADER_LENGTH, IDENTIFIER, MASTER_KEYS};
+pub use document::{build_payload, deflate, inflate, write_document, Document, Recorded};
+pub use payload::{
+    body_keys, decrypt_body, decrypt_header, encrypt_body, encrypt_header, encrypt_payload,
+    KeyHeader, HEADER_LENGTH, IDENTIFIER, MASTER_KEYS,
+};
+pub use tixc::{expand as expand_tixc, Expansion};
+pub use write::{expected_length, write, WriteEntry};
 
 use std::ops::Range;
 

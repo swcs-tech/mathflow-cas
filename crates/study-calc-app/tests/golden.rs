@@ -86,6 +86,9 @@ fn fixture_files() -> Vec<PathBuf> {
             path.extension()
                 .is_some_and(|extension| extension == "toml")
         })
+        // `graphs.toml` holds graph analyses with tolerances, not display strings;
+        // `tests/graphs.rs` owns it.
+        .filter(|path| path.file_stem().is_some_and(|stem| stem != "graphs"))
         .collect();
     files.sort();
     files

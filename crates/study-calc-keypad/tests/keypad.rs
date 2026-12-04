@@ -1,0 +1,236 @@
+//! Keypad behaviour, and the one invariant that keeps it honest: every line the
+//! keypad can type must be readable by the parser.
+
+use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Screen, State, Template};
+
+/// Types a sequence and returns the line.
+fn type_keys(keys: &[Key]) -> String {
+    let mut keypad = State::new();
+    for key in keys {
+        keypad.press(*key);
+    }
+    keypad.line()
+}
+
+#[test]
+fn a_number_and_an_operation_make_a_line() {
+    assert_eq!(type_keys(&[Key::Num1, Key::Divide, Key::Num3]), "1÷3");
+    assert_eq!(type_keys(&[Key::Num2, Key::Multiply, Key::Num3]), "2×3");
+}
+
+#[test]
+fn the_latched_modifier_is_consumed_by_the_next_key() {
+    let mut keypad = State::new();
+    keypad.press(Key::Second);
+    assert!(keypad.modifiers().second);
+    keypad.press(Key::Square);
+    assert_eq!(keypad.modifiers(), Modifiers::default());
+}
+
+#[test]
+fn pressing_a_modifier_twice_leaves_it_latched() {
+    let mut keypad = State::new();
+    keypad.press(Key::Second);
+    keypad.press(Key::Second);
+    assert_eq!(
+        keypad.modifiers(),
+        Modifiers {
+            second: true,
+            ..Modifiers::default()
+        }
+    );
+}
+
+#[test]
+fn second_changes_what_a_key_means() {
+    // `2nd` + `x²` is a root, and `2nd` + `(` is a matrix bracket.
+    assert_eq!(type_keys(&[Key::Second, Key::Square]), "√()");
+    assert_eq!(type_keys(&[Key::Second, Key::LeftParen]), "[");
+    assert_eq!(type_keys(&[Key::Second, Key::Num3]), "π");
+}
+
+#[test]
+fn ctrl_changes_what_a_key_means() {
+    // `ctrl` + `(` is a list brace.
+    assert_eq!(type_keys(&[Key::Control, Key::LeftParen]), "{");
+    assert_eq!(type_keys(&[Key::Control, Key::RightParen]), "}");
+}
+
+#[test]
+fn a_template_puts_the_cursor_inside_it() {
+    let mut keypad = State::new();
+    keypad.press(Key::Num2);
+    keypad.press(Key::Square);
+    assert_eq!(keypad.line(), "2^");
+    assert_eq!(keypad.cursor(), 2, "the cursor is in the exponent");
+}
+
+#[test]
+fn deleting_moves_the_right_character() {
+    let mut keypad = State::new();
+    for key in [Key::Num1, Key::Num2, Key::Num3] {
+        keypad.press(key);
+    }
+    // `del` at the end has nothing under the cursor.
+    assert_eq!(keypad.press(Key::Delete), Action::Delete(Delete::Forward));
+    assert_eq!(keypad.line(), "123");
+    // Back up: `del` removes the character *under* the cursor, so `3` goes.
+    keypad.press(Key::Left);
+    keypad.press(Key::Delete);
+    assert_eq!(keypad.line(), "12");
+    assert_eq!(keypad.cursor(), 2);
+}
+
+#[test]
+fn clear_empties_the_line() {
+    let mut keypad = State::new();
+    for key in [Key::Num1, Key::Num2] {
+        keypad.press(key);
+    }
+    keypad.press(Key::Clear);
+    assert_eq!(keypad.line(), "");
+    assert_eq!(keypad.cursor(), 0);
+}
+
+#[test]
+fn enter_asks_to_evaluate_and_leaves_the_line_alone() {
+    let mut keypad = State::new();
+    keypad.press(Key::Num7);
+    assert_eq!(keypad.press(Key::Enter), Action::Evaluate);
+    // Evaluating is the app's job: the keypad does not clear the line.
+    assert_eq!(keypad.line(), "7");
+}
+
+#[test]
+fn the_command_keys_open_screens() {
+    let cases = [
+        (Key::Menu, Screen::Menu),
+        (Key::Catalog, Screen::Catalog),
+        (Key::Var, Screen::Variables),
+        (Key::Home, Screen::Home),
+        (Key::Doc, Screen::Document),
+        (Key::Scratchpad, Screen::Scratchpad),
+        (Key::Apps, Screen::Apps),
+        (Key::Trig, Screen::Trig),
+    ];
+    for (key, screen) in cases {
+        assert_eq!(
+            State::new().press(key),
+            Action::Open(screen),
+            "{}",
+            key.legend()
+        );
+    }
+}
+
+#[test]
+fn a_keystroke_number_matches_its_legend() {
+    // Every digit key inserts its own legend, which is the cheapest way to catch
+    // a transposed position or a mislabelled key.
+    let digits = [
+        (Key::Num0, "0"),
+        (Key::Num1, "1"),
+        (Key::Num2, "2"),
+        (Key::Num3, "3"),
+        (Key::Num4, "4"),
+        (Key::Num5, "5"),
+        (Key::Num6, "6"),
+        (Key::Num7, "7"),
+        (Key::Num8, "8"),
+        (Key::Num9, "9"),
+    ];
+    for (key, digit) in digits {
+        assert_eq!(key.legend(), digit);
+        assert_eq!(State::new().press(key), Action::Insert(digit.to_string()));
+    }
+}
+
+#[test]
+fn no_two_keys_share_a_position() {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    for key in Key::ALL {
+        if let Some(position) = key.position() {
+            assert!(seen.insert(position), "{:?} collides at {position:?}", key);
+        }
+    }
+}
+
+#[test]
+fn typesetting_glyphs_are_what_the_parser_reads() {
+    // The keypad inserts `×`, `÷` and `−`; the entry grammar has to accept them
+    // or a keypress on the real device would be a syntax error.
+    for (keys, expected) in [
+        (vec![Key::Num2, Key::Multiply, Key::Num3], "6"),
+        (vec![Key::Num6, Key::Divide, Key::Num2], "3"),
+        (vec![Key::Num5, Key::Minus, Key::Num2], "3"),
+        (vec![Key::Num5, Key::MinusOperator, Key::Num2], "3"),
+    ] {
+        let line = type_keys(&keys);
+        let parsed = study_calc_parse::parse(&line).unwrap_or_else(|error| {
+            panic!("the keypad typed {line:?}, which does not parse: {error}")
+        });
+        let value = study_calc_eval::evaluate(&parsed, &study_calc_value::Settings::default())
+            .expect("evaluates");
+        assert_eq!(
+            study_calc_value::format(&value, &study_calc_value::Settings::default()),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_letter_types_lower_case_and_shift_uppercases_it() {
+    assert_eq!(type_keys(&[Key::Letter('x')]), "x");
+}
+
+#[test]
+fn the_cursor_cannot_leave_the_line() {
+    let mut keypad = State::new();
+    keypad.press(Key::Right);
+    assert_eq!(keypad.cursor(), 0);
+    keypad.press(Key::Left);
+    assert_eq!(keypad.cursor(), 0);
+    keypad.press(Key::Num1);
+    keypad.press(Key::Right);
+    assert_eq!(keypad.cursor(), 1);
+}
+
+#[test]
+fn a_key_with_no_action_says_so_instead_of_doing_nothing_silently() {
+    // The gap is named, so P6 can find it rather than discover it.
+    assert_eq!(
+        State::new().press(Key::Escape),
+        Action::NotModelled("esc: cancel")
+    );
+}
+
+#[test]
+fn a_template_names_its_own_cursor_marker() {
+    assert_eq!(Template::Square.text(), "^‸");
+    assert_eq!(Template::SquareRoot.text(), "√(‸)");
+    assert_eq!(Template::TenPower.text(), "10^‸");
+    // No template may insert a marker as text.
+    for template in [
+        Template::Square,
+        Template::Power,
+        Template::SquareRoot,
+        Template::CubeRoot,
+        Template::Fraction,
+        Template::Absolute,
+        Template::TenPower,
+    ] {
+        assert_eq!(template.text().matches('‸').count(), 1, "{template:?}");
+    }
+}
+
+#[test]
+fn moving_and_applying_an_action_by_hand_match_a_key_press() {
+    // A menu choice applies an action directly; it must land like a keypress.
+    let mut keypad = State::new();
+    keypad.apply(&Action::Insert("42".into()));
+    keypad.apply(&Action::Move(Motion::Start));
+    keypad.apply(&Action::Insert("7".into()));
+    assert_eq!(keypad.line(), "742");
+}

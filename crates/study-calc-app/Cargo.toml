@@ -18,6 +18,7 @@ path = "src/main.rs"
 study-calc-cas = { workspace = true }
 study-calc-eval = { workspace = true }
 study-calc-giac = { workspace = true }
+study-calc-graph = { workspace = true }
 study-calc-parse = { workspace = true }
 study-calc-value = { workspace = true }
 

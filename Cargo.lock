@@ -230,6 +230,7 @@ dependencies = [
  "study-calc-cas",
  "study-calc-eval",
  "study-calc-giac",
+ "study-calc-graph",
  "study-calc-parse",
  "study-calc-value",
  "toml",
@@ -270,6 +271,15 @@ name = "study-calc-graph"
 version = "0.1.0"
 dependencies = [
  "num-traits",
+ "study-calc-eval",
+ "study-calc-parse",
+ "study-calc-value",
+]
+
+[[package]]
+name = "study-calc-keypad"
+version = "0.1.0"
+dependencies = [
  "study-calc-eval",
  "study-calc-parse",
  "study-calc-value",

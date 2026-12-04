@@ -121,22 +121,16 @@ TIXC0100-1.0?><doc ver="1.0"><properties><product>…<platform>…<swver>…SE C
 i.e. the document XML, through the `TIXC` text format. The header check passes, so the
 master keys and the header layout are confirmed end to end.
 
-### What is still open
+### The pieces this section named as open, now closed
 
-- **The `des_set_key` bit packing.** The local DES takes keys in a shifted,
-  "packed" 8-byte form (`FUN_180a86d70`), not a standard key with parity bits, so a
-  Rust port must reproduce that mapping or derive it empirically. The DLL-as-oracle
-  harness makes this a measurement, not a guess.
-- **The reader-side entry points**, for the next pass: `FUN_1808e9ae0` is the
-  *inflate* (it owns zlib's `"header crc mismatch"` and the window state), while
-  `FUN_1808e7bb0` is the writer's *deflate*; `FUN_1808e1e20` is the `TIXC` state
-  machine that rewrites `<?xml version="…" encoding="UTF-8" ?>` into `TIXC0100-…`
-  on the way in, so its inverse is what expands a document on the way out.
-- **The `TIXC` text layer.** The decrypted body deflates to 687 bytes starting
-  `TIXC0100-1.0?><doc …` but the ZIP header claims 1174 bytes and a different CRC, so
-  the ZIP `uncompressed_size`/`crc32` apparently describe the **expanded** XML rather
-  than the deflate output. `luna.c`'s `escape_unicode` / `reformat_xml_doc` are the
-  reference for that expansion, and they are already downloaded at `.oracle/luna.c`.
+- **The packed key form** is reproduced bit for bit by `unpack_key` and pinned by a
+  test against the values the device computes.
+- **The `TIXC` text layer** is `src/tixc.rs`, with the rules and the measured result
+  in *The `TIXC` text expansion* below.
+- **The reader entry points** are recorded for the writer's turn: `FUN_1808e9ae0`
+  is the reader's *inflate* (`FUN_1808e7bb0` the writer's deflate), and
+  `FUN_1808e1e20` is the `TIXC` state machine that turns `<?xml … ?>` into
+  `TIXC0100-…` going in, so its inverse expands going out.
 
 ## The payload is randomised per save (measured)
 
@@ -146,91 +140,175 @@ on everything the header carries — same CRC (`0x42E67477`), same stored size
 (517), same uncompressed size (1174) — and disagree from the ninth stored byte
 onwards.
 
-Two conclusions, and they are strong:
+What this actually shows:
 
-- **The header CRC is the CRC of the *plaintext*.** Identical CRCs on different
-  ciphertexts is a 2⁻³² coincidence otherwise. So a reader has a ready-made
-  oracle: a correct decode satisfies `crc32(inflate(payload)) == entry.crc32`.
 - **The obfuscation is reseeded on every save.** Same plaintext, different bytes,
   so no fixed keystream exists. This is why an implementation of the published
   Luna scheme cannot work here, however faithful it is.
+- **The header CRC is *not* the CRC of the inflated body.** The earlier reading —
+  identical CRCs over different ciphertexts means the CRC is the plaintext's, so a
+  decode is proved by `crc32(inflate(payload)) == entry.crc32` — is **wrong**, and
+  was recorded as fact before the cipher was solved. With the fully decrypted body
+  in hand: `Document.xml` inflates to 687 bytes with CRC `0x8A5FE834` where the
+  header says 1174 / `0x42E67477`. The cipher is confirmed byte-identical against
+  the device, so the mismatch is real and lives in what the header measures, not in
+  the decode. Treat the CRC as an unexplained field, not as an oracle.
 
-The only non-payload field that changes between those two saves is the **DOS
-time** (and, for `Problem1.xml`, the content-derived CRC and sizes). So the seed
-is either that time or something not stored in the header at all. It is *not* the
-time under any of the eight mappings tried (raw DOS word, seconds, Luna's base
-added/xor/subtracted, the document CRC, the uncompressed size, zero): each
-produced 1–3 matching bytes out of 509, i.e. chance.
+The seed question this section used to leave open is settled: **the seed is not
+derived from anything** — it is a random 32-bit value written into the header,
+alongside freshly generated key material. That is why no mapping from the DOS time
+or the content ever matched, and why searching for one was the wrong direction.
 
-## The payload is not solved yet
+## The payload: solved
 
-`study-calc-tns` reads the container and stops there. What is known:
+`study-calc-tns` reads the container, decrypts the header, decrypts the body and
+expands the `TIXC` text. Every rule below was measured, and the result is checked
+against bytes captured from the device's own routines.
 
-- The payload is **not** plain deflate: `zlib` fails on it at every offset, with
-  every window size, so it is compressed *and* transformed.
-- The **first eight bytes of every entry are identical**
-  (`0F CE D8 D2 81 06 86 5B`) — the same eight bytes that begin the constant
-  `TIEN_CRYPTED_HEADER` in `luna-nspire`, the public writer for Notes/Lua
-  documents. So the scheme is in that family, but the rest of luna's constant does
-  **not** appear in our file: bytes 8 onwards differ, so a 5.4 Calculator document
-  is not laid out exactly as luna lays out a Notes document.
-- luna's published scheme (raw deflate, then XOR with `3DES-EDE-ECB` of a counter
-  block, three published keys) **does not decode this file**. The implementation was
-  checked against Luna's own C: both produce the keystream
-  `5c8a8713eb07f05d745329c3ee6a1872`, so the cipher is not the suspect. An
-  exhaustive grid over payload skip `0..40` × keystream block `0..8`, per-entry
-  restart, produced only 11/3/3-byte false positives.
-  **Correction, recorded so nobody chases it:** luna's embedded
-  `default_processed_document_xml` is *not* a doccrypt vector — it is stored
-  verbatim by `add_processed_file_to_tns`, so an earlier note claiming "even luna's
-  own constant fails" was meaningless.
-- **The Java layer does not do this.** `lib/docfw.jar` (2213 classes) contains no
-  document cipher: the only `javax/crypto` references are student-password code. So
-  the obfuscation lives in the native side (`phoenix.dll` / the exe), which is the
-  expensive route.
-- The header CRC is **not** the CRC of the stored bytes (`0x42E67477` against
-  `0x9D26A53D`). What it covers — the plaintext, or something in between — cannot
-  be settled before the payload is readable.
+### How it was cracked
 
-## Native triage: `lib/phoenix.dll` is the writer
+`.oracle/tns_oracle.py` drives `phoenix.dll`'s own allocate → parse-header →
+decrypt through `ctypes`, so the **plaintext** of a real document was available all
+along. With plaintext `P` and stored bytes `C`, the keystream is `C ⊕ P` — a known
+value, not a guess. Every candidate derivation then costs one 8-byte comparison.
+That is what turned this from a search into a decision, and it is the method to
+reach for first on any remaining payload question.
 
-Static triage of the install (all measured, no disassembler needed):
+### The body keystream
 
-| Question | Answer |
+```
+keystream_block(i) = 3DES-EDE-ECB( 00 00 00 00 ‖ LE32(seed + i) , k1, k2, k3 )
+plaintext[i]      = stored[i] ^ keystream_block(i / 8)[i % 8]
+```
+
+- `seed` is the header's seed and `i` runs from 0 over the whole body.
+- `k1 k2 k3` are **not** Luna's published constants: they are the 21 bytes of key
+  material the header carries, 7 bytes each.
+- The stored 7-byte form is **packed**: `FUN_180a86d70` shifts and masks it into the
+  8-byte DES key with the parity bit clear. Reproducing that pass bit for bit
+  matters; a parity key read naively gives the wrong keystream.
+- This is why no fixed keystream — Luna's or any published one — can decode a 5.4
+  document, and why every earlier attempt failed in the key derivation rather than
+  in the DES.
+
+`decrypt_body` produces output **byte-identical to TI's own decryption** on both
+entries of `fixtures/oracle/tns/session1.tns`. Those outputs are kept as
+`session1-document-body.bin` and `session1-problem1-body.bin` and asserted in
+`crates/study-calc-tns/src/payload.rs`, so a change in the keystream is a test
+failure and not a silently wrong document.
+
+### The `TIXC` text expansion (`src/tixc.rs`)
+
+After decryption the body is still raw-deflated. Inflate it and you get
+`TIXC0100-1.0?>` followed by XML in which a **closing** tag may be abbreviated:
+
+| Rule | Detail |
 | --- | --- |
-| Which binary writes `.tns`? | `lib/phoenix.dll`, 21.2 MB — the only non-JavaWebKit binary containing `*TIMLP`, `TIXC`, `<?xml version="`, the minizip source path `..\..\zip\src\zipfile.c` and zlib's own error strings ("incorrect header check") |
-| Are Luna's three DES keys there? | **no** — none of the three 8-byte keys, and not `0x6FE21307` either. 5.4 changed the scheme, not just the seed |
-| Is it the classic DES implementation? | **no** — the libdes/OpenSSL `DES_SPtrans` table, Eric Young's `SP1`, the `pc1`/`pc2` permutations and the AES S-box are all absent |
-| OS crypto? | no — `CRYPT32` is imported for `CertGetNameStringA` only, `ADVAPI32` for two registry calls |
-| Where does the per-save variation come from? | the **DOS time**, and nothing else: the two saves differ *only* in that field outside the payloads, central directory included |
-| Any structure in the keystream difference? | none — `C_a ⊕ C_b` over `Document.xml` (identical plaintext) has no period at 1…128 bytes and 219 distinct byte values in 509 |
+| Escape | `0x0E` `<id>` replaces `</name>` |
+| Ids | handed out in document order, starting at 0 |
+| Self-closing tags | `<b/>` takes **no** id — getting this wrong shifts every later id |
+| CDATA | `<![CDATA[…]]>` copied verbatim; `<` inside it opens nothing |
+| Attributes | a `>` inside a quoted attribute value does not end the tag |
+| Unresolvable ids | left as literal `0x0E <id>` and reported, never guessed |
+| Past 255 open tags | the id no longer fits a byte, so the closing tag is written in full |
 
-So the payload transform is a deterministic function of (plaintext, DOS time) using a
-primitive whose tables are not in the binary, and the keys are unknown. Reading that
-code needs a decompiler: the disassembly has to be followed from the `*TIMLP`
-reference (five xrefs found at `0x1808E35C9`, `0x1808E36AA`, `0x1808E39ED`,
-`0x1808E4427`, `0x180724703`) into the payload path.
+Against the real `Document.xml`: 687 inflated bytes expand to 1140, every escape
+resolved, no tag left open.
 
-### The two ways forward
+### The encoder — the other direction
 
-1. **Writer first.** Write a `.tns` ourselves — our container writer plus Luna's
-   verified scheme plus a Notes-page XML template from `luna.c` — and ask the
-   Student Software to open it. If it does, P5's writer is solved *without* reading
-   5.4's payload, and the file we wrote becomes a **known plaintext** the moment the
-   software re-saves it: `keystream = C ⊕ deflate(our xml)`, which is the whole
-   cipher in one step.
-2. **Native reverse engineering** of `phoenix.dll` / the exe. Last resort: it is the
-   only remaining path if (1) fails, and it is disproportionate for a v1 feature.
+`tixc::compress` is `expand` read backwards, and it is what makes a writer possible
+at all. Against the real `Document.xml` the round trip is exact:
 
-Until one of those lands, P5's reader is container-level only, and the writer is
-not started — writing a file the device cannot open would be worse than reading
-half of one.
+```
+687 stored  --expand-->  1140 text  --compress-->  687 stored     (byte for byte)
+```
+
+The rules that matter, both directions: a self-closing tag takes no id, and past
+255 open tags a closing tag is written in full rather than escaped — Luna's writer
+has the same `index < 256` test for the same reason.
+
+`Problem1.xml` does **not** round-trip yet: 6489 stored → 6609 expanded → 6512
+compressed, with one closing tag copied in full because it never matches. That is
+the `0x0C` second-level escape in the card body, still unmodelled, and it is not on
+the critical path: a Calculator document needs only `Document.xml`.
+
+## Writing a file
+
+`study-calc-tns::write` builds the container and `document::write_document` runs the
+whole pipeline:
+
+```
+XML text --compress--> abbreviated --deflate--> body
+         --encrypt (header + keystream)--> payload --container--> .tns
+```
+
+Every layer is verified against a file the software wrote:
+
+| Layer | Verification |
+| --- | --- |
+| Container | rebuilt `session1.tns` from TI's own entries — **0 differing bytes of 2227** |
+| Key header | `encrypt_header` re-encrypts to the same 40 bytes |
+| Body keystream | identical to TI's own `FUN_180a867a0` on both entries |
+| `TIXC` encoder | `Document.xml` 687 → 1140 → **687**, byte for byte |
+| Whole payload | header byte-identical; body inflates to the same content |
+
+The deflated stream itself is **not** compared byte for byte: any conforming
+deflater may choose different block boundaries, and TI's zlib does.
+
+### Three container facts no ZIP spec contains
+
+1. **A 22-byte `TIPD` trailer** ends the file, after the central directory. It is
+   not an EOCD (`PK\x05\x06`) and not ZIP64: `TIPD`, a zero word, the entry count
+   twice, the directory's length, its offset, a zero word. It decodes correctly on
+   all four samples — `0x0829` is exactly where the directory starts.
+2. **The first entry's recorded offset is 0**, not 10: the `*TIM` magic occupies the
+   bytes where its signature belongs, so the device counts the header as starting
+   there.
+3. **Central-directory values**: internal attributes `1`, external attributes
+   `0x20`. The DOS date is one 4-byte field where a ZIP keeps two 2-byte ones, and it
+   is the only field that differs between two saves of one document.
+
+### Still open
+
+1. **The ZIP `crc32` is the one blocker for a writer.** For `Document.xml` the header
+   records `0x42E67477` and 1174 bytes; the stored payload's CRC is `0x9D26A53D`, and
+   the inflated text's is `0x8A5FE834`. Measured: the value is **content-derived**
+   (three files carrying the same `Document.xml` all record `0x42E67477`, while
+   `Problem1.xml` records a different number per document), so it is computable —
+   just not from the two forms a file exposes.
+
+   Seven candidate objects and a dozen prefix/escape combinations were tried; none
+   match. Two ways forward:
+
+   - **Measure the live reader.** Save a document in the Student Software, then drive
+     *its own* reader over that file through `.oracle/tns_oracle.py` and watch what it
+     compares. Certainty, and the only route that produces it.
+   - **Sidestep it.** Luna's working writer passes `NULL` as minizip's `crc_buf`, so
+     the field ends up as `crc32(stored)`. If TI's reader only checks the field behind
+     a flag, that is accepted and the blocker disappears. One experiment.
+
+   Because of this, `write_document` **takes** the CRC from the caller rather than
+   inventing a plausible value.
+
+2. **`Problem1.xml` carries a second, unrelated escape (`0x0C`)** in its card body,
+   which both directions pass through. See *The encoder* above.
+
+3. **An end-to-end save has never been tried.** Nothing yet confirms the software
+   accepts a file we write, nor that it accepts a key header *we* generate — ours
+   decrypts back to itself, which is not the same thing.
 
 ## What the crate does and does not do
 
-- **Does**: `study_calc_tns::read` → version, entry names, methods, sizes, CRCs and
-  the byte range of every payload; typed errors for a missing magic, a truncated
-  file and an unexpected signature.
-- **Does not**: decrypt or inflate a payload, and does not write a container.
-  `docs/spec/functions.md`'s rule applies here too — the gap is stated rather than
+- **Does**: `read` → version, entry names, methods, sizes, CRCs and payload byte
+  ranges, with typed errors; `decrypt_header` → the key header and its seed;
+  `decrypt_body` → the still-compressed plaintext, byte-identical to the device;
+  `encrypt_header`/`encrypt_body`/`encrypt_payload` → the same in reverse;
+  `tixc::expand` → ordinary XML plus a report of what could not be resolved;
+  `tixc::compress` → the abbreviated form again, byte-identical on `Document.xml`;
+  `write` → a container that is byte-identical to the device's; `write_document` →
+  the whole pipeline from XML text.
+- **Does not**: resolve the `0x0C` second-level escape, derive the ZIP `crc32` (the
+  caller supplies it), or confirm that the software opens what we write. The rule
+  `docs/spec/functions.md` states applies here too — the gap is named rather than
   left to surprise a caller.

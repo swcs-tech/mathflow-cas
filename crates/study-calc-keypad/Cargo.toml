@@ -1,0 +1,20 @@
+[package]
+name = "study-calc-keypad"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The TI-Nspire key matrix and the state machine that turns a key press into an action."
+keywords = ["calculator", "nspire", "keypad", "keyboard"]
+categories = ["no-std"]
+readme = "README.md"
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+study-calc-parse = { workspace = true }
+study-calc-eval = { workspace = true }
+study-calc-value = { workspace = true }

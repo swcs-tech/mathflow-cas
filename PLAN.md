@@ -85,10 +85,10 @@ crates/
   study-calc-cas/     `Cas` trait: simplify expand factor solve diff integrate lim sum prod matrix
   study-calc-giac/    Cas impl over one `giac.exe` call per command
   study-calc-eval/    evaluated function library, dispatch, settings, variable store
-  study-calc-graph/   window math, sampling, trace/analysis, regression (pure, no drawing)
-  study-calc-stats/   lists, spreadsheets, distributions, regressions
-  study-calc-keypad/  key matrix -> actions state machine (fully headless, testable)
-  study-calc-tns/     .tns read (zip + DES) and write (via luna-nspire), XML app payloads
+  study-calc-graph/   window math, sampling, trace/analysis, plot types, regression (pure, no drawing)
+  study-calc-stats/   lists, spreadsheets, distributions, regressions  (post-v1, no crate yet)
+  study-calc-keypad/  key matrix -> actions state machine (fully headless, testable)  [done]
+  study-calc-tns/     .tns read + write: container, 3DES payload, TIXC text, document builder
   study-calc-ui/      NSH desktop shell: screen, keypad, home, app frames  (publish = false)
   study-calc-app/     binary `study-calc`                                (publish = false)
 fixtures/     golden corpora (expr -> display), .tns sample documents
@@ -235,7 +235,12 @@ Chosen once so they do not get re-argued in review.
 
 Acceptance criteria are the test suites, not vibes.
 
-### P0 — Foundations (value + parse + CLI + golden harness)
+**Where we are (2026-12-04):** P0, P1, P2 and P3 done · P5's reader done and its
+writer built and byte-verified except the ZIP `crc32` field · P6's keypad crate
+done, the shell not started · P4 and P7 deferred past v1. 164 tests, 292 fixture
+cases.
+
+### P0 — Foundations (value + parse + CLI + golden harness) — **done** (fixtures still growing)
 
 - `study-calc-value`: `Number` = exact rational, approximate float (12 significant
   digits under `Float`), or symbolic (`π`, `√2`); later complex and integer + unit.
@@ -248,7 +253,7 @@ Acceptance criteria are the test suites, not vibes.
   would (one scalar per line, `...` for lists).
 - Golden harness: `fixtures/*.toml` → `(settings, input, expected_display)`.
 
-Accept: the corpus green (116 cases today, growing to 300 with the capture
+Accept: the corpus green (**273** cases today, growing to 300 with the capture
 batches); `sin(30)` in degrees → `1/2`; `2(3+4)` → `14`; `1/3+1/6` → `1/2`; `1.5`
 prints `1.5` in Auto and `3/2` in Exact; `pi` prints `π` outside Approximate mode;
 `1/0` prints `undef`.
@@ -256,7 +261,11 @@ prints `1.5` in Auto and `3/2` in Exact; `pi` prints `π` outside Approximate mo
 The measured truth for all of this lives in `docs/spec/display.md`, not in the
 device's manuals.
 
-### P1 — CAS surface on Giac
+**Status: every acceptance line is met** — `sin(30)`→`1/2`, `2(3+4)`→`14`,
+`1/3+1/6`→`1/2`, `1.5` in Auto vs `3/2` in Exact, `pi`→`π`, `1/0`→`undef` — except
+the corpus size, which is capture work (27 cases short).
+
+### P1 — CAS surface on Giac — **done**
 
 - `study-calc-cas` covers what the device's `Algebra`, `Calculus`, `Matrix` menus expose;
   `study-calc-giac` maps TI command names (`comDenom`, `rref`, `Σ`, `lim`) to Giac, plus a
@@ -267,7 +276,13 @@ device's manuals.
 Accept: every CAS menu item has ≥1 golden; `solve`, `factor`, `diff`, `∫`, `Σ`,
 `lim`, `det`, `rref`, `eigenvals` covered; no Giac text leaks to the screen.
 
-### P2 — Evaluation semantics & full function library
+**Status: met.** 12 commands in `Command::ALL` (`simplify expand factor solve diff
+integrate sum product lim seq eigenvals approx`); `det`/`rref` land through the
+evaluator's matrix functions; replies are parsed into our AST, so no Giac text
+reaches the screen; `tests/equivalence.rs` checks answers by meaning
+(`simplify(a-b)==0`) rather than by string.
+
+### P2 — Evaluation semantics & full function library — **done**
 
 - Modes: Angle (deg/rad/grad), Real/Complex, Exact/Approx, Base (bin/oct/dec/hex),
   `i` handling, `EE` exponent entry.
@@ -279,7 +294,13 @@ Accept: every CAS menu item has ≥1 golden; `solve`, `factor`, `diff`, `∫`, `
 Accept: a coverage matrix listing every documented device function → status
 (implemented / golden / out of scope); nothing silently missing.
 
-### P3 — Graph mathematics
+**Status: the matrix is `docs/spec/functions.md` and it is green**, with the gaps
+named rather than hidden: `SortD` (unblocked by `Scope`, unbuilt), `SinReg`'s output
+shape, `convert()` in function form, the `T` keystroke, complex `exp`/`ln`, and
+`eigVl`/`eigVc` exactness past a 2×2 whole-number matrix. Every other row is
+implemented with goldens.
+
+### P3 — Graph mathematics — **done for the numbers; the table view is P6's**
 
 - Function/parametric/polar/sequence/scatter sampling, window (`ZoomFit`,
   `Box Zoom`, `ZoomData`), trace, analysis (zero, minimum, maximum, intersect,
@@ -290,13 +311,48 @@ Accept: a coverage matrix listing every documented device function → status
 Accept: window/sampling goldens; analysis results inside device tolerance;
 `ZoomFit` rounds to the device's documented window rules.
 
-### P4 — deferred past v1: Spreadsheet + Data & Statistics
+**Status: built.** `study-calc-graph/src/lib.rs` has the function-graph maths —
+`Window` (validation, `standard`, `scale`), `sample`, `trace`, `zero`, `intersect`,
+`extremum`, `derivative`, `integral`, `fit` — and `src/plots.rs` adds the rest:
+
+| Type | What the device calls it | Here |
+| --- | --- | --- |
+| Function | `f1(x)=` | `Curve`, `sample` |
+| Parametric | `xp1(t)=` / `yp1(t)=` | `Parametric` |
+| Polar | `r1(θ)=` | `Polar` (honours the angle unit) |
+| Sequence | `u1(n)=` with `u1(1)=` | `Sequence`, a first-order recurrence |
+| Scatter | two lists | `Scatter` |
+| Inequality | `<`, `≤`, `>`, `≥` entries | `Relation` + `shade`, a row-major mask |
+| Statistics | Scatter / Histogram / Box plot | `StatPlot`, `box_summary`, `histogram` |
+
+Windows: `Box Zoom` is `box_zoom` (a pixel rectangle becomes the window, with a
+degenerate drag refused) and `ZoomData` is `zoom_data` (10 % padding with a
+one-unit floor, so a single point cannot fill the screen). Analysis gained
+`inflection`, found the way the device finds it — bisecting a sign change of the
+numerical second derivative.
+
+**The gate is `fixtures/graphs.toml` + `crates/study-calc-app/tests/graphs.rs`**:
+19 cases, each an analysis with an expected value and an explicit tolerance
+(`zero`, `intersect`, `minimum`, `maximum`, `slope`, `integral`, `inflection`,
+`sample`, `fit`). They are a separate harness from the display goldens because the
+answers are floats with tolerances, not strings — and the display loader now
+skips that file explicitly rather than choking on its shape.
+
+**Not built, and it is not graph *mathematics*:** the table view (a page of
+`x`/`y` rows), which is layout work for P6, and the polyline rendering itself.
+
+### P4 — deferred past v1: Spreadsheet + Data & Statistics — **deferred, not next**
 
 Cell model, formulas, ranges, sort/fill, column formulas, distributions,
 regression tables. Kept in the trait/graph-maths design only where Graphs needs
 it (stat plots, regression curves).
 
-### P5 — `.tns` documents
+**Not v1.** `PLAN.md`'s scope lock puts Calculator + Graphs only in v1, and
+`study-calc-stats` does not exist as a crate. Distributions and regression already
+live in `study-calc-eval`/`-value`, which is all Graphs needs from P4; building the
+rest is post-v1.
+
+### P5 — `.tns` documents — **reader done; writer built and byte-verified, except one field**
 
 - Reader: zip inflate + DES decrypt → `Document.xml` / `ProblemN.xml`.
 - Writer: reuse `luna-nspire` (MPL-1.1) for byte-identical output; own XML
@@ -311,54 +367,89 @@ CX II software; a file saved by the real software opens in ours.
 Full detail and every measurement is in **`docs/spec/tns-format.md`**; this is the
 summary that decides what is work and what is still unknown.
 
-**The container — done, in `study-calc-tns`.**
-`.tns` = `*TIM` + `LP` + four ASCII version digits (`0601`), then a ZIP whose
-*first* local header has no `PK\x03\x04` (the magic stands in its place), `method 13`
-meaning "encrypted", the DOS date as one 4-byte field, and **no end-of-central-directory
-record** — which is why `unzip` and Python's `zipfile` refuse the file. `read()` returns
-version, names, methods, sizes, CRCs and payload byte ranges; 8 tests against the
-real documents in `fixtures/oracle/tns/`.
+**Every layer is byte-verified against a file the software wrote**, with one
+exception — the ZIP `crc32` — which is stated at the end and is the only thing
+between here and a usable writer.
 
-**The payload — algorithm solved, implementation half done.**
-
-| Piece | Value / rule | Status |
+| Layer | Module | Verified how |
 | --- | --- | --- |
-| Prefix | 40-byte key header, 3DES-EDE-ECB encrypted | **in Rust** |
-| Master keys | `79C4E0F45EEF7A5B` `70137A57C2FD3D2C` `C2707CC1AD2F1575` | **in Rust** |
-| Header fields | `"TIEN0100"` \| blocks=`1024` \| seed (fresh per save) \| 21 bytes key material \| pad | **in Rust** |
-| Body | XOR with `3DES-EDE(0000‖LE32(seed+i))`, `i = 0..blocks-1`, keys = the 21 bytes at stride 7 | known, not implemented |
-| Inside | `TIXC` text form of the XML, then deflate | known, not implemented |
+| Container: `*TIM`+`LP`+version, header chain, central directory, `TIPD` trailer | `write.rs` | rebuilt `session1.tns` from TI's own entries: **0 differing bytes of 2227** |
+| Key header: 40 bytes, 3DES-EDE-ECB under three master keys, seed + 21-byte key material | `payload.rs` | decrypts every sample; `encrypt_header` re-encrypts to the same bytes |
+| Body keystream | `payload.rs` | **byte-identical to TI's own `FUN_180a867a0`** on both entries |
+| `TIXC` text: expand **and** compress | `tixc.rs` | `Document.xml` 687 → 1140 → **687**, byte for byte |
+| Whole payload: text in, encrypted payload out | `document.rs` | header byte-identical; body inflates to the same content |
 
-Two facts worth not re-learning: the ZIP `crc32`/`uncompressed_size` describe the
-**expanded** XML (the body deflates to 687 bytes where the header claims 1174), and
-the per-save randomness is entirely the header's seed and key material — which is why
-no fixed keystream (Luna's, or any published one) can decode a 5.4 document.
+Three container facts that are not in any ZIP spec and cost real time to find:
 
-**What is left, and where it is.**
+1. **A 22-byte `TIPD` trailer** ends the file, after the central directory. Not a
+   ZIP EOCD (`PK\x05\x06`), not ZIP64: `TIPD`, a zero word, the entry count twice,
+   the directory's length, its offset, a zero word. Decodes correctly on all four
+   samples (`0x0829` = 2089 = exactly where the directory starts).
+2. **The first entry's recorded offset is 0, not 10** — the magic occupies the bytes
+   where its signature belongs, so the device counts the header as starting there.
+3. **Central-directory field values**: internal attributes `1`, external attributes
+   `0x20`; the DOS date is one 4-byte field where a ZIP keeps two 2-byte ones, and it
+   is the only field that differs between two saves of one document.
 
-1. **The packed DES key form.** The DLL's `des_set_key` (`FUN_180a86d70`, decompiled in
-   `.oracle/tns-kdf.c`) takes keys in a shifted 8-byte packing rather than a parity key,
-   so the body keystream needs that mapping. Measure it against the oracle; do not port
-   it by eye.
-2. **The `TIXC` expansion.** `FUN_1808e1e20` is the state machine that turns
-   `<?xml … encoding="UTF-8" ?>` into `TIXC0100-…` on the way in, so its inverse expands
-   a document on the way out; `FUN_1808e9ae0` is the reader's *inflate* and shows how the
-   CRC and size relate to the expanded form. `luna.c`'s `escape_unicode` /
-   `reformat_xml_doc` are the written reference for the same transform.
-3. **The header generator**, needed before a writer can exist: the reader accepts a
-   header (`FUN_180a873f0`), but nothing yet confirms it accepts *ours*, so generating a
-   seed and key material is an open question, not a formality.
+Three payload facts worth not re-learning:
 
-**Tooling, already in place.** Ghidra 11.0.3 at `D:\tools\ghidra_11.0.3_PUBLIC` (hash
-matches the official release; JDK 17 was already installed). The analysed
-`phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored) — re-running the
-decompiler needs no download. Decompiled sources: `.oracle/tns-{functions,payload,
-crypto,kdf}.c`. **The oracle is `.oracle/tns_oracle.py`**: it drives the DLL's own
-allocate → parse-header → decrypt through `ctypes`, so every remaining question above
-is a measurement with a reference answer rather than a guess.
+1. **The body keys are per file**, not Luna's published constants:
+   `keystream = 3DES-EDE-ECB(00…00‖seed+i)` under the 21 bytes the header carries.
+   Every earlier failure was here, not in the DES.
+2. **The key bytes are packed** 7-per-key with a shift-and-mask unpack, so the parity
+   key is not the stored key. `unpack_key` reproduces the device's own pass, pinned by
+   a test against the values `FUN_180a86d70` produces.
+3. **A self-closing tag takes no `TIXC` tag id.** Getting that wrong fails silently:
+   it shifts every later id and the document expands to something that is not XML.
+   The same rule, read backwards, is what makes the *encoder* work.
+
+**What is left, in the order it blocks.**
+
+1. **The ZIP `crc32` is still unexplained, and it is the one blocker.** TI stores a
+   number matching neither the stored bytes (`0x9D26A53D` for `Document.xml`) nor the
+   inflated text (`0x8A5FE834`) nor the abbreviated form; the header claims
+   `0x42E67477`. Seven candidate objects and a dozen prefix/escape combinations were
+   tried; none match. The number is **content-derived** (three different files with the
+   same `Document.xml` all record `0x42E67477`, while `Problem1.xml` differs per
+   document), so it is computable — just not from the two forms we can see.
+
+   Two ways to settle it, cheapest first:
+   - **Ask the live reader.** Save through the Student Software, then drive its own
+     reader over that file through `ctypes` (the harness exists) and watch what it
+     compares. This is a measurement, not a guess, and it is the only route that
+     produces certainty.
+   - **Sidestep it.** Luna's working writer never computes a CRC: it passes `NULL` as
+     minizip's `crc_buf` and lets it store `crc32(stored)`. If TI's reader only checks
+     the field behind a flag, that is accepted and the blocker evaporates. One
+     experiment answers it.
+
+   `write_document` therefore **takes** the CRC from the caller rather than inventing
+   one that looks plausible.
+
+2. **`Problem1.xml`'s card body carries a second escape (`0x0C`)** that `tixc` passes
+   through: 6489 stored → 6609 expanded → 6512 compressed, one closing tag copied in
+   full because it never matches. Decodable, not mysterious, and **not on the critical
+   path**: a Calculator document needs only `Document.xml`.
+
+3. **An end-to-end save has never been tried against the real software.** The build
+   path is ready (`write_document`), so this becomes a manual trial the moment (1) has
+   a value. This is the acceptance line and it is currently untested.
+
+4. **Whether TI's reader accepts a header *we* generate** is also untested. Ours
+   decrypts back to itself; that is not the same as the software accepting an
+   arbitrary seed and key material.
+
+**Tooling, already in place.** Ghidra 11.0.3 at `D:/tools/ghidra_11.0.3_PUBLIC`.
+The analysed `phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored) —
+re-running the decompiler needs no download. Decompiled sources:
+`.oracle/tns-{functions,payload,crypto,kdf}.c`. **The oracle is
+`.oracle/tns_oracle.py`**: it drives the DLL's own allocate → parse-header → decrypt
+through `ctypes`. Its real value turned out to be the **plaintext**, because with
+`C ⊕ P` in hand the keystream is a known value and every candidate is decided by one
+8-byte comparison instead of a CRC-guessing search. Use it that way first.
 
 
-### P6 — NSH desktop shell
+### P6 — NSH desktop shell — **not started; the keypad crate is done**
 
 - Keypad views bound to `study-calc-keypad` actions (every key present, 2nd/ctrl layers),
   screen pane, history/scrolling, Home/Scratchpad, app switcher, page layouts
@@ -369,7 +460,26 @@ is a measurement with a reference answer rather than a guess.
 Accept: keyboard + click parity with P0/P1 goldens; no behaviour that exists only
 in the UI; the window scales to a phone-sized viewport with the same keypad.
 
-### P7 — deferred past v1: remaining apps
+**Status: the first prerequisite is done; the shell is not started.**
+`study-calc-keypad` exists and is green (18 tests): the key matrix as data, and the
+headless state machine that turns a press into an action — modifier latching
+(`2nd`/`ctrl`/`shift`, one key at a time, pressing again keeps it latched),
+templates (`x²` → `^` with the cursor in the exponent), the cursor and deletion
+rules, and the store the app needs. It depends on nothing, so the key rules are
+provable without a window, which is what the acceptance line
+("no behaviour that exists only in the UI") demands.
+
+Two things are deliberately not claimed by that crate: the **physical
+row/column coordinates** (recorded from the printed layout, and the one part a
+capture session should confirm — `study-calc-keypad/src/key.rs` says so), and any
+**unmodelled key**, which returns `Action::NotModelled("esc: cancel")` rather than
+doing nothing silently. `study-calc-ui` does not exist yet; `study-calc-stats`
+does not either, and nothing in v1 needs it.
+
+The NSH spike (`ui-spike/`) already proved the widget set works from Rust; what is
+missing is the content behind the screen, not the shell.
+
+### P7 — deferred past v1: remaining apps — **deferred**
 
 Geometry, Notes, Program Editor with the Nspire Lua API (`mlua`), Python
 (restricted subset), DataQuest, exam mode, localisation. `study-calc-parse`/`study-calc-value`
@@ -437,7 +547,7 @@ unzip, list entries, DES-decrypt with the published keys, diff the XML.
 | --- | --- | --- |
 | Giac ≠ Nspire CAS output forms | fidelity gap in simplify/factor ordering | normaliser + equivalence tests, curated golden set |
 | libgiac on Windows | build/ABI pain | subprocess backend; FFI later if needed |
-| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | reverse-engineer by diffing software-saved files |
+| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **solved and byte-verified 2026-12-04**: container, payload cipher, and `TIXC` both ways all match files the software wrote. What is left is the ZIP `crc32` field (the one blocker), the `0x0C` card escape, and one end-to-end save against the real app |
 | no framework does 2D-math typesetting (fractions, radicals, superscripts) | entry line and history are on us | own math layout in `study-calc-ui`, driven by the parsed AST |
 | NSH 0.8 is young (599 crates, thin docs, pre-1.0) | API churn breaks `study-calc-ui` | pinned `0.8`, `study-calc-ui` is the only crate importing it, `Cargo.lock` committed, goldens live below the UI |
 | NSH's Rust-only app path is less travelled than its TSX path | a missing widget forces hand-rolled views | spike proved canvas, text, buttons, theme, layout and press all work from Rust; the widgets we need are views we own anyway |
@@ -446,7 +556,7 @@ unzip, list entries, DES-decrypt with the published keys, diff the XML.
 | mobile has no `giac.exe` | the CAS menus on phones | `Cas` trait + "which commands exist?" query; numeric-only build or Symbolica for mobile (see Platforms) |
 | iOS needs a Mac; this machine is Windows | stage 5 cannot start here | Android and desktop first; a Mac (or a cloud macOS runner) is a prerequisite, not a surprise |
 
-## Open items (reconciled after the oracle session)
+## Open items (reconciled 2026-12-04)
 
 **Closed** since the first review: fractional literals printing inside tighter
 contexts; `1e9999999999` / `1E-2147483648` in the lexer; unbounded exact powers;
@@ -462,14 +572,145 @@ Still open, in the order they will bite:
 | Collecting like surds: `√2 + √8` stays `√2 + 2√2`, `π+π` stays `π + π` | `simplify`'s job by decision (Q2), so the CAS slice, not the display |
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
 | errors carry `String`, no source span | P6's entry line needs a caret: typed tokens + `Span` |
-| 56 fixtures of the 300 the gate wants (244 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
+| 8 fixtures of the 300 the gate wants (292 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
 | **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
-| `SortD` needs a list variable, and complex `exp`/`ln` need the complex functions | two unblocks: the variable `Scope`, and arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
-| the evaluator has no variable scope, so `Curve::at` clones the expression tree per sample (`shortcut:` in `study-calc-graph`) | a `Scope`/compiled form: `evaluate_in(expr, settings, &Scope)` binds `x` with a store, unblocking fast trace/pan and `seq` with a bound variable |
-| exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries, and the two Q1 sub-decisions (sign rule, defective-matrix error) | a general surd type for larger matrices; the sub-decisions are **pending the mathematician's answer** and implemented as proposed, marked `pending:` in `eigen.rs` |
+| `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` has both halves of its unblock (`Scope::get`/`set` and the store sign) and needs only the function itself once the app holds a `Scope`; complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
+| the app has no document-wide variable store: `Scope` and `parse_statement` exist, nothing joins them | a `Variables` layer in `study-calc-app` holding one `Scope` and applying each parsed store to it, plus `SortD` reading and writing through the same one |
+| **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
+| `Problem1.xml`'s card body carries a second escape (`0x0C`) the expander passes through | a second scoped pass for both expand *and* compress. `Document.xml` round-trips without it, and a Calculator document needs only `Document.xml`, so this blocks P5 completeness rather than P5 start |
+| exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
+
+- **2026-12-04 — P5's writer: three layers proven byte-exact, one field left.**
+  The point of this pass was to stop guessing and make each layer checkable against
+  a file the software actually wrote. Every layer now is, except one.
+  - **The container writer is byte-identical.** Rebuilding `session1.tns` from TI's
+    own entries produces **zero differing bytes across all 2227**. Getting there
+    needed three facts no ZIP spec contains: a **22-byte `TIPD` trailer** after the
+    central directory (a mini-EOCD: count twice, directory length, its offset);
+    **the first entry's recorded offset is 0, not 10**, because the `*TIM` magic
+    occupies the bytes where its signature belongs; and internal attributes `1` /
+    external attributes `0x20`. The DOS date is one 4-byte field where a ZIP keeps
+    two 2-byte ones, and it is the only field that differs between two saves.
+  - **The `TIXC` encoder is byte-identical.** `compress` is `expand` read backwards,
+    and `Document.xml` goes 687 → 1140 → **687 byte for byte**. That was the real
+    blocker for writing anything: without it a document could be read but never
+    produced. The self-closing-tag rule is load-bearing in both directions.
+  - **The payload builds end to end** (`document.rs`): text → `TIXC` → raw deflate →
+    encrypt → payload. Against the reference document the **header is
+    byte-identical** and the body **inflates to the same 687 bytes**; the deflated
+    stream itself is not compared byte for byte, because any conforming deflater may
+    pick different block boundaries and TI's zlib does.
+  - **`encrypt_body` was added beside `decrypt_body`** and both now sit on one
+    `xor_keystream`, so the two directions cannot drift apart. Test: re-encrypting a
+    real body with its own header reproduces TI's payload exactly.
+  - **What is left is one field.** The ZIP `crc32` stores a number matching neither
+    the stored bytes (`0x9D26A53D`) nor the inflated text (`0x8A5FE834`) nor the
+    abbreviated form; the header claims `0x42E67477`. Seven candidate objects and a
+    dozen prefix/escape combinations were tried; none match. It is content-derived
+    (three files carrying the same `Document.xml` all record the same value), so it
+    *is* computable — just not from the two forms visible in a file. Two ways out are
+    recorded in the P5 section: measure the live reader, or follow Luna and not
+    compute a CRC at all. **`write_document` therefore takes the CRC from the caller
+    instead of inventing a plausible one.**
+  - Also recorded, not fixed: `Problem1.xml`'s `0x0C` card escape (6489 → 6609 →
+    6512, one closing tag copied in full), and that an end-to-end save against the
+    real software has never been attempted.
+  Tests 151 → **164**.
+
+
+- **2026-12-04 — the keypad crate, P3's other half, and the store sign.**
+  - **`study-calc-keypad`** is the new crate: [`key.rs`] is the matrix as data
+    (which keys exist, where they sit, what they print), [`state.rs`] is the
+    behaviour. 18 tests. The rules it encodes, all the device's: a modifier is
+    latched for **one key** and pressing it again keeps it on; `2nd` and `ctrl`
+    both change a key's meaning and are resolved before anything else; `x²` inserts
+    a *template* whose cursor lands in the exponent. A key that has no action yet
+    returns `Action::NotModelled("esc: cancel")` rather than nothing, so P6 finds
+    the gaps instead of discovering them. Two things are deliberately not claimed:
+    the physical **row/column** coordinates (recorded from the printed layout, and
+    flagged in the source as the one part a capture session should confirm), and
+    the `on` key's position, which is left `None` rather than guessed.
+  - **The keypad immediately paid for itself** by exposing a real parser gap: the
+    device's operator keys insert `×`, `÷` and `−`, and the lexer refused all
+    three. A test now types `2×3`/`6÷2`/`5−2` through the keypad, parses the
+    resulting line and evaluates it — so a keypress and the entry grammar can no
+    longer drift apart without a failure.
+  - **P3's remaining half is built**, in `study-calc-graph/src/plots.rs`:
+    `Parametric`, `Polar` (honouring the document's angle unit), `Sequence` (a
+    first-order recurrence with a first term), `Scatter`, `inflection` (found the
+    way the device finds it: bisecting a sign change of the numerical second
+    derivative), `box_zoom`, `zoom_data` (10 % padding, one-unit floor),
+    `box_summary`, `histogram`, and `Relation` + `shade` for inequalities.
+    **The gate is new:** `fixtures/graphs.toml` holds 19 analyses each with an
+    expected value and an explicit tolerance, run by
+    `crates/study-calc-app/tests/graphs.rs` — a separate harness from the display
+    goldens, because these answers are floats, not strings. The display loader now
+    skips that file by name instead of failing on its shape.
+  - **The store sign is in the grammar.** `parse_statement` returns
+    `(value, Option<name>)`, and both of the device's forms work: `:=x 3` (the
+    keyboard form, sign first) and `3 → x`. A variable name is one letter and not
+    one of the reserved constants. `parse` is unchanged for every existing caller:
+    it answers the value and folds the store into a product.
+  - Fixtures 273 → **292**; tests 119 → **151**. `cargo fmt` and
+    `cargo clippy --all-targets` clean.
+
+
+- **2026-12-04 — P5's cipher is solved, and the answer came from the oracle, not
+  from guessing.** The plan's own next step was "writer-first or native RE";
+  neither was needed. `.oracle/tns_oracle.py` already drives `phoenix.dll`'s own
+  routines, so the *plaintext* was available all along. With plaintext and
+  ciphertext in hand the keystream is one XOR away (`C ⊕ P`), which turns each
+  candidate derivation into a single 8-byte comparison instead of a
+  CRC-guessing search. The result:
+  - **The body keystream is `3DES-EDE-ECB(00000000 ‖ LE32(seed + block))`.** That
+    is Luna's *layout* exactly, but the three keys are the 21 bytes the header
+    carries, not the published constants — which is why every attempt to decode
+    a 5.4 file with Luna's scheme failed. The keys arrive in a 7-byte packed form
+    (`FUN_180a86d70`, a shift-and-mask pass) that had to be reproduced bit for bit.
+  - **`decrypt_body` is byte-identical to TI's own decryption** on both entries of
+    `session1.tns`. The two outputs are now fixtures
+    (`fixtures/oracle/tns/session1-{document,problem1}-body.bin`), so a change in
+    the keystream cannot pass silently, and one test pins the packed-key unpack
+    against the values the device computes.
+  - **The per-save reseed is explained end to end:** a fresh seed and fresh key
+    material on every save ⇒ different ciphertext for the same document. Verified
+    by decrypting `same-content-a` and `same-content-b` to identical plaintext.
+  - **`TIXC` text expansion** is in `study-calc-tns/src/tixc.rs`. A closing tag is
+    `0x0E <id>`; ids are handed out in document order from zero; a **self-closing
+    tag takes no id**; `<![CDATA[…]]>` is verbatim and the `<` inside it opens
+    nothing. Against the real `Document.xml` the expander is clean: 687 → 1140
+    bytes, every escape resolved, no tag left open. Five unit tests cover the
+    rules — including the self-closing case, which is the one that silently
+    shifts every later id.
+  - **What is still not modelled, and is written down rather than guessed:**
+    `Problem1.xml`'s card body carries a second, unrelated escape (`0x0C`) that
+    the expander passes through, so that entry is not asserted clean. The header's
+    declared size and CRC also still do not describe the inflated bytes, which is
+    the one open question left in `tns-format.md`.
+  Tests 101 → 119 across the workspace; `study-calc-tns` went from 4 to 18 (16 unit + 2 doc).
+- **2026-12-04 — the two Q1 sub-decisions are decided and no longer pending.** The
+  mathematician answered both: the sign rule (smallest positive rational scaling
+  that clears the denominators, then the first non-zero component positive) and a
+  defective matrix returning an error rather than the device's duplicate column
+  with `1.E-15` of noise. Both were already implemented as proposed, so the work
+  was to remove the `pending:` markers and record the decision — the behaviour is
+  unchanged and still measured by tests: `eigVc([2,3;1,4])` → `[3, 1; -1, 1]`
+  (the sign flip), `eigVc([1,1;0,1])` → `"Error: Matrix is not diagonalisable"`
+  while `eigVl([1,1;0,1])` → `{1, 1}`.
+- **2026-12-04 — the evaluator has a variable scope, and `Curve::at` stopped
+  rebuilding the tree.** `study-calc-eval` gained `Scope` (a borrowed list of
+  `(name, Number)`, with `of`/`get`/`set`/`names`) and `evaluate_in`, and
+  `evaluate_exact` threads the scope through its eight recursive arms. `evaluate`
+  is now a one-line wrapper, so every existing call site and test stayed put.
+  What that bought: `Curve::at` used to `clone()` the whole AST and format a
+  decimal literal per node for **every sample** — the `shortcut:` that made a
+  60 fps trace drag wrong. It is now `Scope::of("x", …)` plus one call, with no
+  tree rebuild and no allocation per sample. The `substitute` helper is deleted.
+  Still to come on top of it: `SortD` (which needs `&mut Scope` for its write-back)
+  and a document-wide variable store in the app.
 
 - **2026-12-04 — P2's remaining list, matrices and primes, measured and built.**
   The item list was a guess until the device answered; eighteen queries later,
@@ -931,12 +1172,33 @@ Still open, in the order they will bite:
 
 ## Next actions
 
-1. **P1**: `study-calc-cas` trait (which commands exist, what each returns) and
-   `study-calc-giac` — one `giac.exe` call per command, replies parsed into our
-   AST, never printed raw. First commands: `simplify`, `expand`, `factor`,
-   `solve`, `diff`, `integrate`.
-2. Capture the second oracle batch while the trial is live: `Float1..12` and `Fix`
-   rounding, Exponential Format Scientific/Engineering, Degree and Gradian
-   templates, and one saved `.tns` document for the P5 reader.
-3. Finish the open list above as each item's owner crate arrives; nothing there
-   blocks P1.
+P0, P1, P2 and P3 are done. P5 is one measurement away from a usable writer. P6's
+keypad exists; its shell does not.
+
+1. **P5: settle the ZIP `crc32`.** This is the only thing between a byte-verified
+   writer and a file the software opens. Two routes, cheapest first: (a) save a
+   document in the Student Software, then drive *its* reader over that file through
+   `.oracle/tns_oracle.py` and watch what it compares — a measurement, and the only
+   route to certainty; (b) follow Luna and pass no CRC at all, letting the stored
+   bytes' own CRC stand, and see whether the reader accepts it. Do (b) first: it is
+   one experiment and may make (a) unnecessary.
+2. **P5: one end-to-end save against the real app.** `write_document` is ready; the
+   moment (1) has a value, write a file and open it in the software. This is the
+   acceptance line and it has never been tried.
+3. **P5: the `0x0C` card escape**, so `Problem1.xml` round-trips like `Document.xml`
+   does. Not on the critical path — a Calculator document needs only `Document.xml`.
+4. **The app's variable store** — `Scope` exists, `parse_statement` reads the store
+   sign, and `SortD` still needs wiring. One document-wide `Scope` in
+   `study-calc-app` plus the `→` / `:=` path into it. The last engine-shaped piece
+   before the UI.
+5. **`study-calc-ui`** — the NSH shell on the keypad's actions: screen pane, history,
+   app switcher, page layouts, the entry line's own maths layout, and the table view
+   P3 left here.
+6. **`Span` on errors**, which the entry line needs for a caret under the offending
+   token.
+7. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
+   Scientific/Engineering formats, Degree/Gradian. Capture work, not design work.
+
+**P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are
+post-v1, and `study-calc-stats` has no crate. Distributions and regression already
+live in `-eval`/`-value`, which is all Graphs needs from P4.
