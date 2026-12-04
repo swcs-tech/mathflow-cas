@@ -511,7 +511,8 @@ What the shell has now:
 | Piece | State |
 | --- | --- |
 | Screen pane | history rows (input and answer both in 2D), block caret, settings strip |
-| Keypad | **every physical key the CX II CAS has**, laid out from the photograph band for band, with the `a`–`z` block; a test proves the pad covers `Key::ALL` |
+| Keypad | **every physical key the CX II CAS has**, laid out from the photograph band for band; the geometry is *measured* (`.oracle/keys_measure.py` finds the key rectangles), and a test proves the pad covers `Key::ALL` |
+| Pad layout (2026-12-04) | three-column command band + touchpad block, the 3 × 4 digit grid with the function and operation columns beside it, split caps (`=∣trig`, `×∣÷`, `+∣−`, `catalog∣{}`), the four-row letter block and the space bar — drawn on the device's black body, not the theme's surface |
 | History | `each()`-keyed rows, `up`/`down` scrolling, newest window kept in view |
 | Keyboard | every digit, operator, letter and arrow; NSH matches by *virtual key*, so `+` is `shift+=` and `×` is `shift+8`. **Numpad operators do not work** — see below |
 | Store | `3 → x` from the pad (`ctrl`+`var`, the device's own `sto→` legend) and from the keyboard (`shift+enter`); `:=x 3` also works |
@@ -661,6 +662,31 @@ Still open, in the order they will bite:
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
+
+- **2026-12-04 — the keypad is the device's layout, measured rather than guessed.**
+  Asked to make the pad match the handheld, and the honest way was to measure rather
+  than eyeball: `.oracle/keys_measure.py` finds the light key rectangles inside the
+  black body, and every position below comes from that pass.
+  - **Three things the old table had wrong.** The top band is **three columns**
+    (`esc`/`save`/`tab` · touchpad · `on`/`doc`/`menu`), not one row. The number
+    block is a **3 × 4 digit grid** with `0`, `.` and `(−)` on the bottom row —
+    `0` is the *leftmost digit column*, not a centred key. And **two keys share one
+    cap** five times over: `=∣trig`, `^∣x²`, `eˣ∣10ˣ`, `catalog∣{}`, `×∣÷`, `+∣−`.
+  - **The model that expresses it is a band of cells**, each a whole cap, a half
+    (drawn against its partner with a rule between), a gap that pushes a row into
+    the device's columns, or a wide key for the space bar. `pad.rs` holds the bands
+    and the tests that make them meaningful: every `Key::ALL` entry reachable, the
+    halves always paired, the digit grid 12 keys, the stagger on the last letter row.
+  - **`enter` is drawn twice, and that is the device.** The number block's wide
+    `enter` and the letter block's `↩` are two physical keys for one function, so
+    `Key::ALL` keeps one variant and the pad test allows exactly that one duplicate.
+  - **Two real bugs the screenshot caught, worth recording.** The device is *black*;
+    using the theme's `muted` for keys made the pad turn into the background in the
+    light theme and vanish entirely. And `catalog` wrapped inside its half cap,
+    which reads as two keys — legends now shrink to fit and never wrap.
+  - Verified on the running app by clicking real pads: `4`, `2`, `2`, `enter` →
+    `422` in the history. Screenshot refreshed:
+    `fixtures/oracle/screens/shell-pad-keys.png`. Tests 251, `fmt` and `clippy` clean.
 
 - **2026-12-04 — the `TIXC` card escape is solved, and the stack model was the bug.**
   The previous entry named `FUN_1808e1e20` as the place to read instead of sweeping

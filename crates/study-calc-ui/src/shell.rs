@@ -16,10 +16,48 @@ use crate::calc::{Calc, Pane, Row};
 use crate::graph::Analysis;
 use crate::keys::HostKey;
 use crate::mathbox::{layout_entry, MathBox};
-use crate::pad::{LETTERS, ROWS};
+use crate::pad::{Letter, LETTERS, ROWS, TOP_LEFT, TOP_RIGHT, TOUCHPAD};
 
-/// One key.
-fn key_button(calc: Signal<Calc>, key: Key) -> impl IntoElement + use<> {
+/// The key colours, which are the handheld's rather than the theme's: a black body,
+/// white keys for functions, slate keys for the digits, printed dark legends and
+/// blue for the `ctrl` lamp. Using the light theme's `muted` here made the pad turn
+/// into the background, because that token is the page's own tint.
+const PAD_BG: u32 = 0x101215;
+const KEY_FACE: u32 = 0xf4f5f6;
+const KEY_INK: u32 = 0x101215;
+const DIGIT_FACE: u32 = 0x3c4550;
+const DIGIT_INK: u32 = 0xffffff;
+const LIT_FACE: u32 = 0x4a9fd8;
+
+/// The width of one whole cap, and the gap between two caps.
+///
+/// Taken from the photograph by [`crate::pad`]'s measurement pass: a cap is about
+/// twice as wide as it is tall, and the five columns of the number block sit one
+/// gap apart. The letters are narrower still, which is why they have their own
+/// constants.
+const CAP_W: f32 = 62.0;
+const CAP_H: f32 = 32.0;
+const GAP: f32 = 7.0;
+const LETTER_W: f32 = 35.0;
+const LETTER_H: f32 = 30.0;
+const LETTER_GAP: f32 = 2.5;
+
+/// Every cap on the pad is this wide, so the bands line up.
+const PAD_W: f32 = CAP_W * 5.0 + GAP * 4.0;
+
+/// One key of a named size.
+fn cap(calc: Signal<Calc>, key: Key, width: f32, height: f32) -> impl IntoElement + use<> {
+    cap_tinted(calc, key, width, height, false)
+}
+
+/// One key, dark if it is one of the number block's digit caps.
+fn cap_tinted(
+    calc: Signal<Calc>,
+    key: Key,
+    width: f32,
+    height: f32,
+    digit: bool,
+) -> impl IntoElement + use<> {
     let latches = matches!(key, Key::Second | Key::Control);
     // A latched modifier is drawn in the accent colour, which is how the device's
     // own lamp reads.
@@ -34,16 +72,18 @@ fn key_button(calc: Signal<Calc>, key: Key) -> impl IntoElement + use<> {
     };
     view()
         .focusable(false)
-        .w(px(46.0))
-        .h(px(34.0))
+        .w(px(width))
+        .h(px(height))
         .items_center()
         .justify_center()
         .rounded(px(5.0))
         .bg(move || {
             if lit() {
-                theme().primary
+                rgb(LIT_FACE)
+            } else if digit {
+                rgb(DIGIT_FACE)
             } else {
-                theme().muted
+                rgb(KEY_FACE)
             }
         })
         .active(|style| style.opacity(0.6))
@@ -53,16 +93,39 @@ fn key_button(calc: Signal<Calc>, key: Key) -> impl IntoElement + use<> {
             });
         })
         .child(
+            // A legend never wraps: `catalog` is wider than the half cap it sits
+            // in, and a wrapped legend reads as two keys.
             text(legend_of(key))
-                .text_size(px(12.0))
+                .whitespace_nowrap()
+                .text_size(px(match legend_of(key).chars().count() {
+                    0..=2 => 12.0,
+                    3..=4 => 11.0,
+                    // `catalog` is seven characters in a half cap: the device
+                    // prints it as small type, and so does the pad.
+                    _ => 8.5,
+                }))
                 .text_color(move || {
-                    if lit() {
-                        theme().primary_foreground
+                    if lit() || digit {
+                        rgb(DIGIT_INK)
                     } else {
-                        theme().foreground
+                        rgb(KEY_INK)
                     }
                 }),
         )
+}
+
+/// Half of a split cap: two keys under one outline, divided by a rule.
+///
+/// The device does this three times (`catalog|templates`, `×|÷`, `+|−`) and twice
+/// on the function column, so it is a shape of the pad and not a special case.
+fn half_cap(calc: Signal<Calc>, key: Key, first: bool) -> impl IntoElement + use<> {
+    let inner = cap(calc, key, CAP_W / 2.0, CAP_H);
+    view()
+        .flex_row()
+        // The division between two halves is a rule of the body's own colour.
+        .border_l(move || if first { px(0.0) } else { px(1.5) })
+        .border_color(move || rgb(PAD_BG))
+        .child(inner)
 }
 
 /// Binds the host's keyboard to the same [`Calc`] the keypad drives.
@@ -767,84 +830,183 @@ fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         )
 }
 
-/// The keypad.
-fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
-    let rows = ROWS
-        .iter()
-        .map(|row| {
-            let keys: Vec<_> = row.iter().map(|key| key_button(calc, *key)).collect();
-            view().flex_row().gap(px(5.0)).children(keys)
-        })
-        .collect::<Vec<_>>();
+/// One band of the number block: its cells left to right, with a gap between whole
+/// caps.
+///
+/// A split cap is two halves drawn against each other with no gap, which is what
+/// makes `×|÷` read as one cap divided — the photograph's own shape.
+fn band(calc: Signal<Calc>, row: &crate::pad::Row) -> impl IntoElement + use<> {
+    let mut children: Vec<AnyElement> = Vec::with_capacity(row.cells.len() * 2);
+    let mut split: Option<AnyElement> = None;
+    for cell in row.cells {
+        match (cell.key, cell.width) {
+            (Some(key), width) if width < 1.0 => match split.take() {
+                // The second half: close the cap.
+                Some(open) => children.push(
+                    view()
+                        .flex_row()
+                        .child(open)
+                        .child(half_cap(calc, key, false).into_element())
+                        .into_element(),
+                ),
+                // The first half: open one.
+                None => split = Some(half_cap(calc, key, true).into_element()),
+            },
+            (Some(key), _) => children.push(
+                cap_tinted(calc, key, CAP_W, CAP_H, row.digits && !is_white_key(key))
+                    .into_element(),
+            ),
+            (None, width) => children.push(
+                view()
+                    .w(px(CAP_W * width + GAP * (width - 1.0).max(0.0)))
+                    .into_element(),
+            ),
+        }
+    }
+    if let Some(open) = split {
+        children.push(open);
+    }
+    view().flex_row().gap(px(GAP)).children(children)
+}
 
-    let letters = LETTERS
-        .chunks(9)
-        .map(|chunk| {
-            let keys: Vec<_> = chunk
-                .iter()
-                .map(|letter| key_button(calc, Key::Letter(*letter)))
-                .collect();
-            view().flex_row().gap(px(5.0)).children(keys)
-        })
-        .collect::<Vec<_>>();
+/// The six number caps are dark; the `enter` key in their last row is white, as the
+/// photograph shows, so the digit tint is not the row's but the key's.
+fn is_white_key(key: Key) -> bool {
+    matches!(key, Key::Enter)
+}
 
-    let press = move |key: Key| {
-        calc.update(|model| {
-            model.press(key);
-        });
-    };
-
+/// A stacked column of keys, which is how the top band's two command columns read.
+fn column(calc: Signal<Calc>, keys: &[Key]) -> impl IntoElement + use<> {
     view()
         .flex_col()
-        // A definite width, so the wrap point is the keypad's real size: the wide
-        // `enter` key grows inside this, not the whole keypad.
-        .w(px(470.0))
-        .gap(px(5.0))
-        .children(rows)
-        .child(view().h(px(3.0)))
-        .children(letters)
+        .gap(px(GAP))
+        .children(keys.iter().map(|key| cap(calc, *key, CAP_W, CAP_H)))
+}
+
+/// The touchpad: a raised white block with the four directions on its edges and the
+/// centre click in the middle.
+///
+/// Drawn with layout rather than as a cross of separate buttons, because that is
+/// what the device is: one big pad, and the arrows are printed on it.
+fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let arrow = |key: Key| {
+        let size = 20.0;
+        view()
+            .focusable(false)
+            .w(px(size))
+            .h(px(size))
+            .items_center()
+            .justify_center()
+            .rounded(px(3.0))
+            .active(|style| style.opacity(0.5))
+            .on_press(move || {
+                calc.update(|model| {
+                    model.press(key);
+                });
+            })
+            .child(
+                text(key.legend())
+                    .text_size(px(12.0))
+                    .text_color(move || rgb(KEY_INK)),
+            )
+    };
+    let centre = view()
+        .focusable(false)
+        .w(px(34.0))
+        .h(px(34.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .active(|style| style.opacity(0.6))
+        .on_press(move || {
+            calc.update(|model| {
+                model.press(Key::Center);
+            });
+        });
+    view()
+        .flex_col()
+        .w(px(CAP_W * 3.0 + GAP * 2.0))
+        .h(px(CAP_H * 4.0 + GAP * 3.0))
+        .items_center()
+        .justify_center()
+        .gap(px(GAP))
+        .rounded(px(12.0))
+        .bg(move || rgb(KEY_FACE))
+        .child(arrow(TOUCHPAD[0]))
         .child(
             view()
                 .flex_row()
-                .gap(px(5.0))
-                .mt(px(5.0))
-                .child(
-                    view()
-                        .focusable(false)
-                        .flex_1()
-                        .h(px(34.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.0))
-                        .bg(move || theme().primary)
-                        .active(|style| style.opacity(0.6))
-                        .on_press(move || press(Key::Enter))
-                        .child(
-                            text("enter")
-                                .text_size(px(14.0))
-                                .text_color(move || theme().primary_foreground),
-                        ),
-                )
-                .child(
-                    view()
-                        .focusable(false)
-                        .w(px(96.0))
-                        .h(px(34.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.0))
-                        .bg(move || theme().muted)
-                        .active(|style| style.opacity(0.6))
-                        .on_press(move || press(Key::Clear))
-                        .child(text("clear").text_size(px(12.0))),
-                ),
+                .items_center()
+                .gap(px(GAP))
+                .child(arrow(TOUCHPAD[1]))
+                .child(centre)
+                .child(arrow(TOUCHPAD[3])),
         )
+        .child(arrow(TOUCHPAD[4]))
+}
+
+/// The keypad, as the device lays it out: the command band, the number block under
+/// it, then the letter block.
+fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let bands = ROWS
+        .iter()
+        .map(|row| band(calc, row).into_element())
+        .collect::<Vec<_>>();
+
+    let letters = LETTERS
+        .iter()
+        .map(|row| {
+            let keys: Vec<AnyElement> = row
+                .iter()
+                .map(|cell| match cell {
+                    Letter::Char(letter) => {
+                        cap(calc, Key::Letter(*letter), LETTER_W, LETTER_H).into_element()
+                    }
+                    Letter::Key(key) => cap(calc, *key, LETTER_W, LETTER_H).into_element(),
+                    // The space bar: one wide key, which is what the device prints.
+                    Letter::Space(spans) => cap(
+                        calc,
+                        Key::Space,
+                        LETTER_W * spans + LETTER_GAP * (spans - 1.0),
+                        LETTER_H,
+                    )
+                    .into_element(),
+                    Letter::Empty => view().w(px(LETTER_W)).into_element(),
+                })
+                .collect();
+            view().flex_row().gap(px(LETTER_GAP)).children(keys)
+        })
+        .collect::<Vec<_>>();
+
+    view()
+        .flex_col()
+        // A definite width, so the bands cannot drift apart and the wrap point is
+        // the keypad's real size.
+        .w(px(PAD_W))
+        .p(px(10.0))
+        .rounded(px(12.0))
+        .bg(move || rgb(PAD_BG))
+        .gap(px(GAP))
+        .child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(GAP))
+                .child(column(calc, TOP_LEFT))
+                .child(touchpad(calc))
+                .child(column(calc, TOP_RIGHT)),
+        )
+        .children(bands)
+        .child(view().h(px(8.0)))
+        .child(view().flex_col().gap(px(LETTER_GAP)).children(letters))
 }
 
 /// Under this width the keypad goes under the screen. It is the width at which the
-/// two side by side stop fitting: 430 (screen) + 12 (gap) + 470 (keypad) + 20 (page
+/// two side by side stop fitting: 430 (screen) + 12 (gap) + 345 (pad) + 20 (page
 /// padding), rounded up.
-const NARROW: f32 = 940.0;
+const NARROW: f32 = 830.0;
 
 /// The app.
 #[component]
