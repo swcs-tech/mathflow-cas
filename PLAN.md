@@ -684,9 +684,16 @@ Still open, in the order they will bite:
     using the theme's `muted` for keys made the pad turn into the background in the
     light theme and vanish entirely. And `catalog` wrapped inside its half cap,
     which reads as two keys — legends now shrink to fit and never wrap.
+  - **The blue second legends are there**, and they live on `Key` rather than in the
+    shell: `second_legend()` is what `ctrl` turns each key into (`save`, `clear`,
+    `CAPS`, `sto→`, `≠ ≥ ▸`, `ln`/`log`, `∞β°`, `capture`, `ans`, `≈` …), read off
+    the same photograph. `Key::legend` is what the key *types*; the two are kept
+    apart because a legend is not an action. Two tests pin all 21 of them and assert
+    that digits and letters have none — an invented second legend would be a promise
+    the handheld does not make.
   - Verified on the running app by clicking real pads: `4`, `2`, `2`, `enter` →
     `422` in the history. Screenshot refreshed:
-    `fixtures/oracle/screens/shell-pad-keys.png`. Tests 251, `fmt` and `clippy` clean.
+    `fixtures/oracle/screens/shell-pad-keys.png`. Tests 253, `fmt` and `clippy` clean.
 
 - **2026-12-04 — the `TIXC` card escape is solved, and the stack model was the bug.**
   The previous entry named `FUN_1808e1e20` as the place to read instead of sweeping

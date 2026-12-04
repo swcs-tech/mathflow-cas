@@ -241,3 +241,55 @@ fn moving_and_applying_an_action_by_hand_match_a_key_press() {
     keypad.apply(&Action::Insert("7".into()));
     assert_eq!(keypad.line(), "742");
 }
+
+#[test]
+fn the_blue_second_legends_are_the_photographs() {
+    // The device prints these above the cap in blue, and `ctrl` is what reaches
+    // them. Measured from `fixtures/oracle/screens/keypad-cx2-cas.png`, so a
+    // changed label is a changed claim about the hardware.
+    for (key, legend) in [
+        (Key::Escape, "↶"),
+        (Key::Save, "save"),
+        (Key::On, "off"),
+        (Key::Doc, "+page"),
+        (Key::Shift, "CAPS"),
+        (Key::Var, "sto→"),
+        (Key::Delete, "clear"),
+        (Key::Equals, "≠ ≥ ▸"),
+        (Key::Trig, "?"),
+        (Key::Power, "ⁿ√x"),
+        (Key::Square, "√"),
+        (Key::Exp, "ln"),
+        (Key::TenPower, "log"),
+        (Key::LeftParen, "[ ]"),
+        (Key::RightParen, "{ }"),
+        (Key::Templates, "∞β°"),
+        (Key::Plus, "◑ ▸"),
+        (Key::MinusOperator, "◂ ◐"),
+        (Key::Decimal, "capture"),
+        (Key::Negative, "ans"),
+        (Key::Enter, "≈"),
+    ] {
+        assert_eq!(key.second_legend(), legend, "{}", key.legend());
+    }
+}
+
+#[test]
+fn keys_without_a_second_legend_have_none() {
+    // Digits and letters print one legend on the device, so a second one invented
+    // here would be a promise the handheld does not make.
+    for key in [
+        Key::Num0,
+        Key::Num5,
+        Key::Num9,
+        Key::Up,
+        Key::Down,
+        Key::Left,
+        Key::Right,
+        Key::Center,
+        Key::Letter('a'),
+        Key::Letter('z'),
+    ] {
+        assert_eq!(key.second_legend(), "", "{key:?}");
+    }
+}

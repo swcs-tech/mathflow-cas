@@ -28,6 +28,8 @@ const KEY_INK: u32 = 0x101215;
 const DIGIT_FACE: u32 = 0x3c4550;
 const DIGIT_INK: u32 = 0xffffff;
 const LIT_FACE: u32 = 0x4a9fd8;
+/// The device's second legends: blue on the black body, above every cap.
+const LEGEND_BLUE: u32 = 0x5bb4e5;
 
 /// The width of one whole cap, and the gap between two caps.
 ///
@@ -48,6 +50,23 @@ const PAD_W: f32 = CAP_W * 5.0 + GAP * 4.0;
 /// One key of a named size.
 fn cap(calc: Signal<Calc>, key: Key, width: f32, height: f32) -> impl IntoElement + use<> {
     cap_tinted(calc, key, width, height, false)
+}
+
+/// The blue legend above a key, and the space it keeps even when it is empty.
+///
+/// The device prints these above the cap in blue, and they are what `ctrl` turns the
+/// key into. An empty string still reserves nothing, so a cap with no second legend
+/// sits where the device puts it.
+fn second_legend(key: Key, width: f32) -> impl IntoElement + use<> {
+    let label = key.second_legend();
+    view()
+        .h(px(if label.is_empty() { 0.0 } else { 11.0 }))
+        .child(
+            text(label)
+                .whitespace_nowrap()
+                .text_size(px(if width < CAP_W { 8.5 } else { 9.5 }))
+                .text_color(move || rgb(LEGEND_BLUE)),
+        )
 }
 
 /// One key, dark if it is one of the number block's digit caps.
@@ -71,46 +90,54 @@ fn cap_tinted(
             }
     };
     view()
-        .focusable(false)
+        .flex_col()
         .w(px(width))
-        .h(px(height))
         .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .bg(move || {
-            if lit() {
-                rgb(LIT_FACE)
-            } else if digit {
-                rgb(DIGIT_FACE)
-            } else {
-                rgb(KEY_FACE)
-            }
-        })
-        .active(|style| style.opacity(0.6))
-        .on_press(move || {
-            calc.update(|model| {
-                model.press(key);
-            });
-        })
+        .justify_end()
+        .child(second_legend(key, width))
         .child(
-            // A legend never wraps: `catalog` is wider than the half cap it sits
-            // in, and a wrapped legend reads as two keys.
-            text(legend_of(key))
-                .whitespace_nowrap()
-                .text_size(px(match legend_of(key).chars().count() {
-                    0..=2 => 12.0,
-                    3..=4 => 11.0,
-                    // `catalog` is seven characters in a half cap: the device
-                    // prints it as small type, and so does the pad.
-                    _ => 8.5,
-                }))
-                .text_color(move || {
-                    if lit() || digit {
-                        rgb(DIGIT_INK)
+            view()
+                .focusable(false)
+                .w(px(width))
+                .h(px(height))
+                .items_center()
+                .justify_center()
+                .rounded(px(5.0))
+                .bg(move || {
+                    if lit() {
+                        rgb(LIT_FACE)
+                    } else if digit {
+                        rgb(DIGIT_FACE)
                     } else {
-                        rgb(KEY_INK)
+                        rgb(KEY_FACE)
                     }
-                }),
+                })
+                .active(|style| style.opacity(0.6))
+                .on_press(move || {
+                    calc.update(|model| {
+                        model.press(key);
+                    });
+                })
+                .child(
+                    // A legend never wraps: `catalog` is wider than the half cap
+                    // it sits in, and a wrapped legend reads as two keys.
+                    text(legend_of(key))
+                        .whitespace_nowrap()
+                        .text_size(px(match legend_of(key).chars().count() {
+                            0..=2 => 12.0,
+                            3..=4 => 11.0,
+                            // `catalog` is seven characters in a half cap: the
+                            // device prints it as small type, and so does the pad.
+                            _ => 8.5,
+                        }))
+                        .text_color(move || {
+                            if lit() || digit {
+                                rgb(DIGIT_INK)
+                            } else {
+                                rgb(KEY_INK)
+                            }
+                        }),
+                ),
         )
 }
 

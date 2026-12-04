@@ -287,4 +287,51 @@ impl Key {
             Key::Letter(_) => "",
         }
     }
+
+    /// The blue legend printed **above** the key — what `ctrl` makes it do.
+    ///
+    /// Read off the CX II CAS photograph: the device prints these in blue above the
+    /// cap, and they are not the same as [`Key::legend`], which is what the key
+    /// types with no modifier held. An empty string means the key has no second
+    /// legend, which is true of every digit and every letter.
+    ///
+    /// Several are printed *only* as icons on the device (`menu`'s page, the
+    /// catalogue's list mark). They are transcribed as the nearest glyph rather
+    /// than dropped, because a missing legend is a promise the pad cannot keep.
+    #[must_use]
+    pub fn second_legend(self) -> &'static str {
+        match self {
+            // Command band.
+            Key::Escape => "↶",
+            Key::Save => "save",
+            Key::On => "off",
+            Key::Doc => "+page",
+            Key::Menu => "▤",
+            // Modifiers and editing.
+            Key::Shift => "CAPS",
+            Key::Var => "sto→",
+            Key::Delete => "clear",
+            // The function column of the number block.
+            Key::Equals => "≠ ≥ ▸",
+            Key::Trig => "?",
+            Key::Power => "ⁿ√x",
+            Key::Square => "√",
+            Key::Exp => "ln",
+            Key::TenPower => "log",
+            Key::LeftParen => "[ ]",
+            Key::RightParen => "{ }",
+            // The operation column.
+            Key::Catalog => "⋮",
+            Key::Templates => "∞β°",
+            Key::Multiply => "\"a\"",
+            Key::Divide => "▫/▫",
+            Key::Plus => "◑ ▸",
+            Key::MinusOperator => "◂ ◐",
+            Key::Enter => "≈",
+            // The number row.
+            Key::Decimal => "capture",
+            Key::Negative => "ans",
+            _ => "",
+        }
+    }
 }
