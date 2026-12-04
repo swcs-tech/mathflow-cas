@@ -528,12 +528,24 @@ Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
 `shell-graph-analysis.png`, `shell-catalog.png`, `shell-variables.png`,
 `shell-pad-keys.png`, `shell-narrow.png`.
 
-**One upstream gap, stated rather than papered over:** NSH's Windows backend maps
-virtual keys to keys through a table with the keypad's *digits* (`0x60..=0x69`) but
-no `Multiply` (`0x6A`), `Add` (`0x6B`), `Subtract` (`0x6D`) or `Divide` (`0x6F`), so
-it answers `None` for them and no binding can match. `+ * / -` work from the main
-keyboard; the numpad's versions do nothing until NSH adds those four entries.
-`keys.rs` records it at the top.
+**The numpad's `+ - * /` do not work, and the earlier "upstream" note was too
+generous to NSH and too vague about the fix.** Measured 2026-12-04: `VK_ADD`,
+`VK_SUBTRACT`, `VK_MULTIPLY` and `VK_DIVIDE` type nothing, while numpad digits do.
+
+- A *binding* can never name them: `Key` (which `Keystroke` matches on) has no
+  keypad-operator variant, `Key::from_virtual_key` stops at `0x69`, and `parse_key`
+  takes only named keys, F-keys and single characters.
+- The data **is** there, so it is not an upstream data gap: `KeyEvent::code` carries
+  `"NumpadAdd"` from the backend's scan-code table and `on_key_down` delivers the
+  whole event. I had claimed otherwise and was wrong.
+- What actually blocks it is routing. A key transition goes to the focused view, else
+  the window's root view, and `Keymap::key_path` walks the *declarative* root — not
+  the view an `app_window()` content closure returns. Attaching `on_key_down` there
+  receives nothing (measured: zero events while typing still worked); adding
+  `capture_keys(KeyCapture::All)` to make it the target consumes every key, so typing
+  stops entirely (also measured). Fixing it needs a focusable surface that owns the
+  keyboard and forwards raw codes — a shell restructure.
+  `keys.rs` records the whole finding at the top.
 
 **Not built, in the order it will bite.**
 

@@ -9,12 +9,32 @@
 //! character typed with Shift is written `shift+8` (the `8` key with Shift), not as
 //! the character itself.
 //!
-//! **The keypad's operators cannot be bound.** NSH's Windows backend maps virtual
-//! keys to keys through a table that has the keypad's *digits* (`0x60..=0x69`) but
-//! not `Multiply` (`0x6A`), `Add` (`0x6B`), `Subtract` (`0x6D`) or `Divide`
-//! (`0x6F`) — it answers `None` for them, so no binding can match. Typing `+ * / -`
-//! on the main keyboard works; on the numpad it does nothing until NSH grows those
-//! four entries.
+//! **The numpad's operators cannot be bound, and it is not for lack of a raw
+//! event.** Measured on this build (NSH 0.8): `VK_ADD` (`0x6B`), `VK_SUBTRACT`
+//! (`0x6D`), `VK_MULTIPLY` (`0x6A`) and `VK_DIVIDE` (`0x6F`) type nothing, while the
+//! numpad's digits (`0x60..=0x69`) do. The reason is in the two halves of NSH:
+//!
+//! - `Keystroke` binding matches on [`nsh_core::keymap::Key`], and `Key` has no
+//!   keypad-operator variant; `Key::from_virtual_key` stops at `0x69`, and
+//!   `parse_key` accepts only named keys, `f1`..`f24` and single characters. So a
+//!   *binding* can never name those four keys.
+//! - The raw `code` **is** available — `KeyEvent::code` carries `"NumpadAdd"` and
+//!   friends from the backend's scan-code table, and `on_key_down` delivers the whole
+//!   `KeyEvent`. So a listener could read them.
+//!
+//! What blocks that route is routing, not data: a key transitions to the *focused*
+//! view, or else to the window's root view, and the listener has to be on that path
+//! (`Keymap::key_path` walks the declarative root, not the view an `app_window()`
+//! content closure returns). Attaching `on_key_down` to the content root works and
+//! **receives nothing**; adding `capture_keys(KeyCapture::All)` to make the root the
+//! target consumes every key, so typing stops. Getting the four operators this way
+//! needs a focusable surface that holds the keyboard and forwards raw codes — a
+//! shell restructure, not a table entry.
+//!
+//! Typing `+ * / -` on the main keyboard works; on the numpad it does nothing today.
+//! A smaller fix that needs no NSH change is a *raw text* path: the numpad's
+//! operators are not characters either, so that would not help — which is why this
+//! is recorded as a design question rather than a missing binding.
 
 use study_calc_keypad::Key;
 
