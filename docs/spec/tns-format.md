@@ -200,19 +200,32 @@ failure and not a silently wrong document.
 ### The `TIXC` text expansion (`src/tixc.rs`)
 
 After decryption the body is still raw-deflated. Inflate it and you get
-`TIXC0100-1.0?>` followed by XML in which a **closing** tag may be abbreviated:
+`TIXC0100-1.0?>` followed by XML in which a tag's **name** may be abbreviated once
+it has been written out in full somewhere earlier:
+
+| Escape | Stands for |
+| --- | --- |
+| `0x0C` `<id>` | `<name` — an **opening** tag. Its `>` is implied unless an attribute or `/` follows |
+| `0x0E` `<id>` | `</name>` — a closing tag, and `<name>` when followed by `>` |
 
 | Rule | Detail |
 | --- | --- |
-| Escape | `0x0E` `<id>` replaces `</name>` |
-| Ids | handed out in document order, starting at 0 |
-| Self-closing tags | `<b/>` takes **no** id — getting this wrong shifts every later id |
+| Ids | handed out in document order from 0, one table shared by both escapes, only on a name's **first literal** appearance |
+| Not a stack | the same name keeps one id for the whole document; nothing is popped |
+| Attribute names | never escaped — `<sp:ctxt ang="1" cplx="1"/>` is written literally |
 | CDATA | `<![CDATA[…]]>` copied verbatim; `<` inside it opens nothing |
-| Attributes | a `>` inside a quoted attribute value does not end the tag |
-| Unresolvable ids | left as literal `0x0E <id>` and reported, never guessed |
-| Past 255 open tags | the id no longer fits a byte, so the closing tag is written in full |
+| Attributes | a `>` inside a quoted value does not end the tag |
+| Names after the 256th | never registered, so never escaped |
+| Unresolvable ids | copied through as raw bytes and counted, never guessed |
 
-Against the real `Document.xml`: 687 inflated bytes expand to 1140, every escape
+**This supersedes the earlier "path or column encoding" reading.** There is no
+nesting puzzle at all: the stack model failed because `0x0C` is an *opening*
+handle and a bare one consumes the tag's `>` (implied), which no closing-tag-only
+model can account for. Derived from the decompiled `FUN_1808e1e20`,
+`FUN_1808e2470`, `FUN_1808e2560` (now in `.oracle/tns-helper.c`) and confirmed
+byte-wise against both entries of `session1.tns`.
+
+Against the real `Document.xml`: 687 stored bytes expand to 1140, every escape
 resolved, no tag left open.
 
 ### The encoder — the other direction
@@ -228,10 +241,20 @@ The rules that matter, both directions: a self-closing tag takes no id, and past
 255 open tags a closing tag is written in full rather than escaped — Luna's writer
 has the same `index < 256` test for the same reason.
 
-`Problem1.xml` does **not** round-trip yet: 6489 stored → 6609 expanded → 6512
-compressed, with one closing tag copied in full because it never matches. That is
-the `0x0C` second-level escape in the card body, still unmodelled, and it is not on
-the critical path: a Calculator document needs only `Document.xml`.
+`Problem1.xml` does **not** round-trip yet: 6489 stored → 7713 expanded, and
+compressing the text back gives 6479. The tag names are not the reason — every
+ordinary name resolves and is escaped identically, and the residual diff is
+entirely in the card's `sp:auth` blob. The cause is the device's own name
+delimiter: `FUN_1808e1e20` ends a tag name only at space, `/` or `>`, so a literal
+`<` following an escaped opening tag inside card content is read as starting a const
+tag, and the bytes after it are registered as a name the device never registered.
+Measured: `sp:erow=9, sp:entr=10, …, sp:ctxt=16` match the decode exactly, and a
+blind stack sweep cannot (56 mismatches, 94 tags left open — both recorded below).
+
+**What this means for the writer:** reading any document is safe. *Authoring* a card
+body is not yet, because the encoder's name table can gain entries the device's does
+not. `Document.xml` — the only entry a Calculator document needs — round-trips byte
+for byte, so the app-document feature needs no further format work.
 
 ## Writing a file
 
@@ -298,11 +321,12 @@ anything reconstructable from the stored form (1174 against 1140 for `Document.x
 
 ### Still open
 
-**`Problem1.xml`'s `0x0C` card escape.** 6489 stored → 6609 expanded → 6512
-compressed, with one closing tag copied in full because it never matches. This is the
-last thing between here and authoring a document from new content: a card body we
-write ourselves would be malformed. It does not stop a *re-encoded* document from
-opening, which is what the end-to-end test did.
+**Authoring a card body.** 6489 stored → 7713 expanded → 6479 compressed. The tag
+dictionary matches the device exactly (see *The `TIXC` text expansion* above); what
+differs is that a literal `<` in card content can be misread as starting a tag,
+because the device ends a name only at space, `/` or `>`. Reading is unaffected, and
+`Document.xml` round-trips byte for byte, so this blocks authoring a from-scratch
+card — not opening a document, and not an app document.
 
 ## What the crate does and does not do
 
@@ -314,7 +338,8 @@ opening, which is what the end-to-end test did.
   `tixc::compress` → the abbreviated form again, byte-identical on `Document.xml`;
   `write` → a container that is byte-identical to the device's; `write_document` →
   the whole pipeline from XML text.
-- **Does not**: resolve the `0x0C` second-level escape, derive the ZIP `crc32` (the
-  caller supplies it), or confirm that the software opens what we write. The rule
-  `docs/spec/functions.md` states applies here too — the gap is named rather than
-  left to surprise a caller.
+- **Does not**: escape attribute names (`0x0F` is not modelled — a name is escaped,
+  never an attribute), fully round-trip the card body of `Problem1.xml` (the one
+  difference is the name delimiter, above), or derive the ZIP `crc32` (the caller
+  supplies it). The rule `docs/spec/functions.md` states applies here too — the gap
+  is named rather than left to surprise a caller.

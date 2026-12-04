@@ -425,13 +425,15 @@ renders every row identically**. Screenshots:
 So the acceptance line *"a file saved by us opens in the real CX II software"* is
 **met**. What remains is smaller than what was already done:
 
-1. **`Problem1.xml`'s `0x0C` card escape** still does not round-trip (6489 stored →
-   6609 expanded → 6512 compressed). It did not stop the document from opening, but
-   it means a document we *author* from scratch cannot yet build a valid card body.
-   This is now the top P5 item, and the only one that touches authored content.
+1. **Authoring a card body.** `Problem1.xml` now expands cleanly but does not
+   compress back to its stored bytes (6489 → 7713 → 6479); the tag dictionary is
+   solved and the residue is one name-delimiter rule (`<` following an escaped open
+   tag). Reads are unaffected, `Document.xml` round-trips byte for byte, and a
+   Calculator document needs only `Document.xml`. This is the top P5 item and the
+   only one that touches authored content.
 2. **A document written from new content** (not from a re-encoded existing one) has
    not been tried. Everything so far rewrites text that came out of a real file.
-3. **The `0x0C`/binary-token question also explains the CRC**, which is why the
+3. **The binary-token question also explains the CRC**, which is why the
    measured number never matched: TI computes it over the *logical* document, whose
    binary tokens (`<swver> 0xF5 0xD4 0xD0 0xD2 0x59 0xA2 0xFF SE CAS Win`) expand to real text.
    Not needed for writing, but it is what the field means.
@@ -534,11 +536,12 @@ keyboard; the numpad's versions do nothing until NSH adds those four entries.
 
 **Not built, in the order it will bite.**
 
-1. **A document.** Blocked on one decoder both halves need: `0x0C`'s id table is
-   solved (see the 2026-12-04 progress entry) but its **nesting is not**, and the way
-   to settle that is to read `FUN_1808e1e20` in `.oracle/tns-functions.c` rather than
-   sweep more models. Build the round-trip check first: expand, re-compress with our
-   encoder, require the exact bytes back. The app computes and saves nothing: close the window and the
+1. **A document.** The decoder both halves need is **solved** (2026-12-04): `0x0C`
+   opens a tag whose name was already written, `0x0E` closes one, ids are a shared
+   name table, and a bare escaped open tag implies its `>`. So the app can read a
+   document and `Document.xml` — all a Calculator document needs — compresses back
+   byte for byte. What is missing is the join: the app computes and saves nothing,
+   and close the window and the
    history and variables are gone. `study-calc-tns` can read and write a `.tns`
    already, so this is a join, not a format — and it is the one gap a user would
    notice by losing work. See *Next actions*.
@@ -623,7 +626,7 @@ unzip, list entries, DES-decrypt with the published keys, diff the XML.
 | --- | --- | --- |
 | Giac ≠ Nspire CAS output forms | fidelity gap in simplify/factor ordering | normaliser + equivalence tests, curated golden set |
 | libgiac on Windows | build/ABI pain | subprocess backend; FFI later if needed |
-| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **closed 2026-12-04**: container, cipher and `TIXC` all byte-verified, the CRC is not validated, and a file written by us opens in the Student Software. Left: the `0x0C` card escape for authoring new content |
+| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **closed 2026-12-04**: container, cipher and `TIXC` all byte-verified, the CRC is not validated, and a file written by us opens in the Student Software. Left: authored card bodies (the name-delimiter rule) |
 | no framework does 2D-math typesetting (fractions, radicals, superscripts) | entry line and history are on us | own math layout in `study-calc-ui`, driven by the parsed AST |
 | NSH 0.8 is young (599 crates, thin docs, pre-1.0) | API churn breaks `study-calc-ui` | pinned `0.8`, `study-calc-ui` is the only crate importing it, `Cargo.lock` committed, goldens live below the UI |
 | NSH's Rust-only app path is less travelled than its TSX path | a missing widget forces hand-rolled views | spike proved canvas, text, buttons, theme, layout and press all work from Rust; the widgets we need are views we own anyway |
@@ -653,13 +656,49 @@ Still open, in the order they will bite:
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
-| `Problem1.xml`'s card body carries a second escape (`0x0C`) the expander passes through | a second scoped pass for both expand *and* compress. `Document.xml` round-trips without it, and a Calculator document needs only `Document.xml`, so this blocks P5 completeness rather than P5 start |
+| `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
 
+- **2026-12-04 — the `TIXC` card escape is solved, and the stack model was the bug.**
+  The previous entry named `FUN_1808e1e20` as the place to read instead of sweeping
+  more models, and that was right. Decompiled it and its three helpers
+  (`FUN_1808e2470`, `FUN_1808e2560`, `FUN_1808e25f0`; dump kept in
+  `.oracle/tns-helper.c`) and the rule is nothing like a path or column encoding:
+  - **A tag's *name* is escaped, once it has been written in full.** `0x0C <id>` opens
+    (`<name`), `0x0E <id>` closes (`</name>`), one id table shared by both, ids handed
+    out in document order on first **literal** appearance. Not a stack: nothing is
+    popped, so a name keeps one id for the whole document.
+  - **A bare escaped opening tag has its `>` implied.** That single fact is what broke
+    every earlier decode — the tag opened, the `>` was never written, and a
+    closing-tag-only model had no way to account for it. Confirmed against the
+    device's own token test: it ends a tag token on space, `/` or `>` only.
+  - **Attributes are never escaped.** `0x0F` appears 3 times in 6489 bytes and is
+    device-internal; `<sp:ctxt ang="1" cplx="1" comp="1"/>` is written literally.
+  - **The dictionary is exactly the plan's table** — `prob, sym, card, isDummyCard,
+    flag, wdgt, sp:mFlags, sp:value, sp:auth, sp:erow, sp:entr, sp:exct, sp:rslt,
+    sp:warn2, sp:disp, sp:full, sp:ctxt` (ids 0–16) — so the earlier table was right
+    and only its *use* was wrong.
+
+  `src/tixc.rs` is rewritten on the measured model: 29 tests, `Document.xml` still
+  687 → 1140 → 687 byte for byte, and `Problem1.xml` now expands **cleanly**
+  (6489 → 7713, no unresolved escape) where it used to leave tags open.
+
+  **What is still open is smaller and now honestly pinned.** `Problem1.xml` does not
+  compress back to its stored bytes (6479 of 6489). The residual diff is entirely in
+  the card's `sp:auth` blob and has one cause: with the device's delimiter, a literal
+  `<` following an escaped opening tag inside card content starts a tag, so bytes
+  after it register as names the device never registered (measured: the encoder gains
+  five junk entries such as `J\x8a\x8aO\x0e\n\x0c\x0browDim…`). Reads are unaffected.
+  A test now asserts the gap rather than papering over it, so closing it shows up as
+  a test change. Tests 250 → **251**; `fmt` and `clippy` clean.
+
 - **2026-12-04 — the `0x0C` escape: the dictionary is solved, the nesting is not.**
+  *Superseded the same day — see the entry above. The "nesting" was an artefact of
+  reading `0x0C` as a closing-tag escape; it is an opening one, with its `>`
+  implied. Kept because the measurements are still the evidence for the dictionary.*
   Started on "give the app a document" and stopped at the wall both halves share.
   What is now **known**, all measured on `Problem1.xml` of `session1.tns` (47 rows):
 
@@ -989,12 +1028,13 @@ Still open, in the order they will bite:
   - **One explanation earned along the way.** The CRC never matched because it is
     computed over the *logical* document, not the stored form: the expanded `TIXC`
     text still carries binary tokens (`<swver> 0xF5 0xD4 … SE CAS Win`) that stand
-    for real text, so TI's object is longer than anything we can reconstruct. That
-    also means the `0x0C` card escape and this are the same underlying gap.
-  - What is left in P5 is now only about **authoring**: `Problem1.xml`'s `0x0C`
-    escape does not round-trip (6489 → 6609 → 6512), so a card body written from
-    scratch would be wrong; everything so far re-encodes text that came out of a
-    real file. Recorded as the top P5 follow-up rather than left implicit.
+    for real text, so TI's object is longer than anything we can reconstruct (1174
+    against 1140 for `Document.xml`). It is not the same gap as the card escape.
+  - What is left in P5 is now only about **authoring**: the 6489-byte card body
+    expands cleanly but compresses to 6479, so a card written from scratch would be
+    wrong; everything so far re-encodes text that came out of a real file. (Superseded
+    later the same day: the cause is a name-delimiter rule, not an unknown escape —
+    see the entry at the top of this log.)
   - Also recorded: `D:/Documents/Projects/intanm/TNS2XML` — a 2014 on-calc reader —
     independently confirms the container layout byte for byte and the 1024-block
     keystream cache, and settles nothing about the CRC because it never reads it.
@@ -1592,14 +1632,19 @@ Still open, in the order they will bite:
 Everything below the UI is done and every v1 app runs. What is left is a document —
 the app computes but saves nothing — and the polish around it.
 
-1. **Give the app a document.** `study-calc-tns` can already read a `.tns` end to end
-   and write one byte-identically; what is missing is the join: a document the app
-   owns, opened from the shell, with its history and variables living in it. This is
-   the largest real gap left in v1, and the only one a user would notice by losing
-   work.
-2. **P5: author a document from scratch.** The same `0x0C` nesting rule — everything so
-   far re-encodes text that came out of a real file. This and (1) are one piece of work;
-   neither is separately closeable.
+1. **Give the app a document.** `study-calc-tns` can read a `.tns` end to end and
+   write one byte-identically, and as of 2026-12-04 the `TIXC` tag dictionary is
+   solved, so `Document.xml` — the only entry a Calculator document needs — expands
+   and compresses byte for byte. What is missing is the join: a document the app
+   owns, opened from and saved by the shell, with its history and variables living
+   in it. This is the largest real gap left in v1 and the only one a user would
+   notice by losing work.
+2. **P5: author a card body.** `Problem1.xml` expands cleanly but does not compress
+   back (6489 → 7713 → 6479). The cause is measured and narrow: the device ends a
+   tag name only at space, `/` or `>`, so a literal `<` in card content can be read
+   as opening a tag and the bytes after it register as a name the device never
+   registered. Reads are unaffected; authoring a card is what waits. One scoped fix
+   to the name delimiter, not a format question.
 3. **The remaining screens**: `menu`, `trig`, and the app switcher. Catalog, variables
    and settings are the pattern; each is a pane over data a crate already has.
 4. **Page layouts** (1–4 panes).
