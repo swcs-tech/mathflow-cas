@@ -32,9 +32,15 @@
 //! shell restructure, not a table entry.
 //!
 //! Typing `+ * / -` on the main keyboard works; on the numpad it does nothing today.
-//! A smaller fix that needs no NSH change is a *raw text* path: the numpad's
-//! operators are not characters either, so that would not help — which is why this
-//! is recorded as a design question rather than a missing binding.
+//!
+//! `pending:` the routing fix is **deferred for an outside review** (asked
+//! 2026-12-04): the question put to the Rust reader is *how a focused view inside an
+//! `app_window()`'s content root receives raw key codes without capturing, and thus
+//! breaking, ordinary typing* — specifically whether `on_key_down` on the content
+//! root is meant to fire at all, whether `KeyCapture` is the only way to become the
+//! target, and whether a focusable leaf that forwards `event.code` is the right
+//! shape. Upgrade this when an answer arrives; until then only the main keyboard's
+//! operators work, and that is a known gap rather than a bug.
 
 use study_calc_keypad::Key;
 

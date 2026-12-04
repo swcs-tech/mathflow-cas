@@ -545,7 +545,16 @@ generous to NSH and too vague about the fix.** Measured 2026-12-04: `VK_ADD`,
   `capture_keys(KeyCapture::All)` to make it the target consumes every key, so typing
   stops entirely (also measured). Fixing it needs a focusable surface that owns the
   keyboard and forwards raw codes — a shell restructure.
-  `keys.rs` records the whole finding at the top.
+
+**Status: `pending:` deferred for an outside review, 2026-12-04.** The question is
+being put to a Rust reader rather than guessed at: *how does a focused view inside an
+`app_window()`'s content root receive raw key codes without capturing — and therefore
+breaking — ordinary typing?* Haiku underneath: is `on_key_down` on the content root
+meant to fire at all; is `KeyCapture` the only way to become the target; is a
+focusable leaf that forwards `event.code` the right shape. `keys.rs` carries the same
+marker at the top, so the gap is visible from the code as well as from here. Until an
+answer arrives the numpad's operators do nothing and the main keyboard's `+ - * /`
+are the only route — a known gap, not a silent bug.
 
 **Not built, in the order it will bite.**
 
@@ -672,6 +681,7 @@ Still open, in the order they will bite:
 | `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
+| **numpad `+ - * /` do nothing** (`pending:` outside review, 2026-12-04) | not a data gap — `KeyEvent::code` carries `NumpadAdd` — but a routing one: a key goes to the focused view or the window root, and `Keymap::key_path` walks the declarative root, so a listener on an `app_window()` content root never fires, while `capture_keys(All)` fires it and eats every keystroke. Needs an answer on the right shape before code: a focusable leaf forwarding raw codes, most likely |
 
 ## Progress log
 
