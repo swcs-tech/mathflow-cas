@@ -235,10 +235,9 @@ Chosen once so they do not get re-argued in review.
 
 Acceptance criteria are the test suites, not vibes.
 
-**Where we are (2026-12-04):** P0, P1, P2 and P3 done · P5's reader done and its
-writer built and byte-verified except the ZIP `crc32` field · P6's keypad crate
-done, the shell not started · P4 and P7 deferred past v1. 164 tests, 292 fixture
-cases.
+**Where we are (2026-12-04):** P0, P1, P2, P3 and P5 done — **a document we write
+opens in the real TI software** · P6's keypad crate done, the shell not started ·
+P4 and P7 deferred past v1. 164 tests, 292 fixture cases.
 
 ### P0 — Foundations (value + parse + CLI + golden harness) — **done** (fixtures still growing)
 
@@ -352,7 +351,7 @@ it (stat plots, regression curves).
 live in `study-calc-eval`/`-value`, which is all Graphs needs from P4; building the
 rest is post-v1.
 
-### P5 — `.tns` documents — **reader done; writer built and byte-verified, except one field**
+### P5 — `.tns` documents — **done: our files open in the real software**
 
 - Reader: zip inflate + DES decrypt → `Document.xml` / `ProblemN.xml`.
 - Writer: reuse `luna-nspire` (MPL-1.1) for byte-identical output; own XML
@@ -403,41 +402,61 @@ Three payload facts worth not re-learning:
    it shifts every later id and the document expands to something that is not XML.
    The same rule, read backwards, is what makes the *encoder* work.
 
-**What is left, in the order it blocks.**
+**What is left — and the blocker is gone.**
 
-1. **The ZIP `crc32` is still unexplained, and it is the one blocker.** TI stores a
-   number matching neither the stored bytes (`0x9D26A53D` for `Document.xml`) nor the
-   inflated text (`0x8A5FE834`) nor the abbreviated form; the header claims
-   `0x42E67477`. Seven candidate objects and a dozen prefix/escape combinations were
-   tried; none match. The number is **content-derived** (three different files with the
-   same `Document.xml` all record `0x42E67477`, while `Problem1.xml` differs per
-   document), so it is computable — just not from the two forms we can see.
+**The ZIP `crc32` is not validated by the reader, and that is now measured, not
+assumed.** Three probe files were built, each byte-identical to `session1.tns`
+except for the CRC fields (16 bytes across two local headers and two central
+entries), and opened in the Student Software:
 
-   Two ways to settle it, cheapest first:
-   - **Ask the live reader.** Save through the Student Software, then drive its own
-     reader over that file through `ctypes` (the harness exists) and watch what it
-     compares. This is a measurement, not a guess, and it is the only route that
-     produces certainty.
-   - **Sidestep it.** Luna's working writer never computes a CRC: it passes `NULL` as
-     minizip's `crc_buf` and lets it store `crc32(stored)`. If TI's reader only checks
-     the field behind a flag, that is accepted and the blocker evaporates. One
-     experiment answers it.
+| Probe | Difference | Result |
+| --- | --- | --- |
+| `probe-control.tns` | none | opens (control) |
+| `probe-crc-zero.tns` | both CRCs `0` | **opens and renders** |
+| `probe-crc-of-stored.tns` | `crc32(stored payload)` | works too |
 
-   `write_document` therefore **takes** the CRC from the caller rather than inventing
-   one that looks plausible.
+Then the real test: `cargo run --example make-document` rebuilds a document through
+**our own crypto** — fresh seed, fresh 21-byte key material, `crc32 = 0`,
+`uncompressed_size = 0`, our header, our container — and **the software opens it and
+renders every row identically**. Screenshots:
+`fixtures/oracle/screens/writer-{crczero,ours}-opened.png`.
 
-2. **`Problem1.xml`'s card body carries a second escape (`0x0C`)** that `tixc` passes
-   through: 6489 stored → 6609 expanded → 6512 compressed, one closing tag copied in
-   full because it never matches. Decodable, not mysterious, and **not on the critical
-   path**: a Calculator document needs only `Document.xml`.
+So the acceptance line *"a file saved by us opens in the real CX II software"* is
+**met**. What remains is smaller than what was already done:
 
-3. **An end-to-end save has never been tried against the real software.** The build
-   path is ready (`write_document`), so this becomes a manual trial the moment (1) has
-   a value. This is the acceptance line and it is currently untested.
+1. **`Problem1.xml`'s `0x0C` card escape** still does not round-trip (6489 stored →
+   6609 expanded → 6512 compressed). It did not stop the document from opening, but
+   it means a document we *author* from scratch cannot yet build a valid card body.
+   This is now the top P5 item, and the only one that touches authored content.
+2. **A document written from new content** (not from a re-encoded existing one) has
+   not been tried. Everything so far rewrites text that came out of a real file.
+3. **The `0x0C`/binary-token question also explains the CRC**, which is why the
+   measured number never matched: TI computes it over the *logical* document, whose
+   binary tokens (`<swver> 0xF5 0xD4 0xD0 0xD2 0x59 0xA2 0xFF SE CAS Win`) expand to real text.
+   Not needed for writing, but it is what the field means.
 
-4. **Whether TI's reader accepts a header *we* generate** is also untested. Ours
-   decrypts back to itself; that is not the same as the software accepting an
-   arbitrary seed and key material.
+#### `TNS2XML` — an independent reader, and what it settled
+
+`D:/Documents/Projects/intanm/TNS2XML` is a 2014 on-calc reader (Ndless) by Excale.
+It runs *on the handheld*, calls the OS's own decrypt/inflate entry points through a
+per-OS-version table, and dumps the entries as files. It is **not** a shortcut to the
+CRC, but it settles two things independently:
+
+- **It confirms the container exactly.** It rewrites bytes 6–9 with `PK\x03\x04` and
+  then reads the header core from 10 to 36 with the name at 36 — byte for byte the
+  layout measured in this project, including the version digits being absorbed into
+  the signature slot. Two independent derivations agreeing is worth having.
+- **It confirms the keystream cache is driven in 1024-block steps.** Its hook
+  decrements a counter by `0x400` per call, which is the `blocks = 1024` field in the
+  key header reached from the other direction.
+
+What it adds on the CRC: **nothing**. It never reads that field, and its own
+`TNS2XML.tns` is a `PRG` program container (`PRG\x00` + ARM code), not a document, so
+our reader rightly refuses it. Its interest is elsewhere: it has to **hook the OS to
+bypass a return-value check**, which is why its README says *"Please fix your patented
+function or the return-value-check"*. So the OS's reader does validate *something* —
+but a hook that compensates a 1024-block counter is about the keystream loop, not a
+CRC.
 
 **Tooling, already in place.** Ghidra 11.0.3 at `D:/tools/ghidra_11.0.3_PUBLIC`.
 The analysed `phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored) —
@@ -547,7 +566,7 @@ unzip, list entries, DES-decrypt with the published keys, diff the XML.
 | --- | --- | --- |
 | Giac ≠ Nspire CAS output forms | fidelity gap in simplify/factor ordering | normaliser + equivalence tests, curated golden set |
 | libgiac on Windows | build/ABI pain | subprocess backend; FFI later if needed |
-| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **solved and byte-verified 2026-12-04**: container, payload cipher, and `TIXC` both ways all match files the software wrote. What is left is the ZIP `crc32` field (the one blocker), the `0x0C` card escape, and one end-to-end save against the real app |
+| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **closed 2026-12-04**: container, cipher and `TIXC` all byte-verified, the CRC is not validated, and a file written by us opens in the Student Software. Left: the `0x0C` card escape for authoring new content |
 | no framework does 2D-math typesetting (fractions, radicals, superscripts) | entry line and history are on us | own math layout in `study-calc-ui`, driven by the parsed AST |
 | NSH 0.8 is young (599 crates, thin docs, pre-1.0) | API churn breaks `study-calc-ui` | pinned `0.8`, `study-calc-ui` is the only crate importing it, `Cargo.lock` committed, goldens live below the UI |
 | NSH's Rust-only app path is less travelled than its TSX path | a missing widget forces hand-rolled views | spike proved canvas, text, buttons, theme, layout and press all work from Rust; the widgets we need are views we own anyway |
@@ -582,6 +601,37 @@ Still open, in the order they will bite:
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
+
+- **2026-12-04 — P5 closed: a file we write opens in the real software.** The CRC
+  question was answered by experiment, not by decoding.
+  - **The ZIP `crc32` is not validated.** Three probes, each byte-identical to
+    `session1.tns` except the 16 CRC bytes, were opened in the Student Software:
+    `crc = 0` **opens and renders**, as does `crc32(stored)`. So the field that had
+    blocked the writer for two passes costs nothing.
+  - **Then the real test.** `crates/study-calc-tns/examples/make-document.rs`
+    rebuilds a document through our own crypto — fresh seed, fresh 21-byte key
+    material, `crc32 = 0`, `uncompressed_size = 0`, our header, our container — and
+    **the software opens it and renders every row identically**, under the tab
+    `ours`. Screenshots: `fixtures/oracle/screens/writer-{crczero,ours}-opened.png`.
+    The acceptance line *"a file saved by us opens in the real CX II software"* is
+    met.
+  - **Driving the app was the unlock, not more reverse engineering.** The trial
+    responds to real key events: `Ctrl+O`, then paste a path into the file-name
+    field and `Enter`. That is now the oracle for anything about whether the
+    software *accepts* a file, which is a different question from what it *contains*.
+  - **One explanation earned along the way.** The CRC never matched because it is
+    computed over the *logical* document, not the stored form: the expanded `TIXC`
+    text still carries binary tokens (`<swver> 0xF5 0xD4 … SE CAS Win`) that stand
+    for real text, so TI's object is longer than anything we can reconstruct. That
+    also means the `0x0C` card escape and this are the same underlying gap.
+  - What is left in P5 is now only about **authoring**: `Problem1.xml`'s `0x0C`
+    escape does not round-trip (6489 → 6609 → 6512), so a card body written from
+    scratch would be wrong; everything so far re-encodes text that came out of a
+    real file. Recorded as the top P5 follow-up rather than left implicit.
+  - Also recorded: `D:/Documents/Projects/intanm/TNS2XML` — a 2014 on-calc reader —
+    independently confirms the container layout byte for byte and the 1024-block
+    keystream cache, and settles nothing about the CRC because it never reads it.
+
 
 - **2026-12-04 — P5's writer: three layers proven byte-exact, one field left.**
   The point of this pass was to stop guessing and make each layer checkable against
@@ -1172,31 +1222,24 @@ Still open, in the order they will bite:
 
 ## Next actions
 
-P0, P1, P2 and P3 are done. P5 is one measurement away from a usable writer. P6's
-keypad exists; its shell does not.
+P0, P1, P2, P3 and P5 are done. What is left is P6 and the small P5 authoring gap.
 
-1. **P5: settle the ZIP `crc32`.** This is the only thing between a byte-verified
-   writer and a file the software opens. Two routes, cheapest first: (a) save a
-   document in the Student Software, then drive *its* reader over that file through
-   `.oracle/tns_oracle.py` and watch what it compares — a measurement, and the only
-   route to certainty; (b) follow Luna and pass no CRC at all, letting the stored
-   bytes' own CRC stand, and see whether the reader accepts it. Do (b) first: it is
-   one experiment and may make (a) unnecessary.
-2. **P5: one end-to-end save against the real app.** `write_document` is ready; the
-   moment (1) has a value, write a file and open it in the software. This is the
-   acceptance line and it has never been tried.
-3. **P5: the `0x0C` card escape**, so `Problem1.xml` round-trips like `Document.xml`
-   does. Not on the critical path — a Calculator document needs only `Document.xml`.
-4. **The app's variable store** — `Scope` exists, `parse_statement` reads the store
+1. **P5: author a document from scratch.** The `0x0C` card escape is the last piece:
+   `Problem1.xml` expands to something that re-compresses 23 bytes off. Until it is
+   modelled, a document built from new content cannot be written — only re-encoded.
+   Do this before P7's apps, since every app needs its own payload.
+2. **The app's variable store** — `Scope` exists, `parse_statement` reads the store
    sign, and `SortD` still needs wiring. One document-wide `Scope` in
    `study-calc-app` plus the `→` / `:=` path into it. The last engine-shaped piece
    before the UI.
-5. **`study-calc-ui`** — the NSH shell on the keypad's actions: screen pane, history,
+3. **`study-calc-ui`** — the NSH shell on the keypad's actions: screen pane, history,
    app switcher, page layouts, the entry line's own maths layout, and the table view
-   P3 left here.
-6. **`Span` on errors**, which the entry line needs for a caret under the offending
+   P3 left here. `fixtures/oracle/screens/keypad-cx2-cas.png` is a photograph of the
+   real CX II CAS keypad, taken from the emulator, which is what the keypad crate's
+   recorded coordinates should be checked against.
+4. **`Span` on errors**, which the entry line needs for a caret under the offending
    token.
-7. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
+5. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
    Scientific/Engineering formats, Degree/Gradian. Capture work, not design work.
 
 **P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are

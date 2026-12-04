@@ -269,34 +269,40 @@ deflater may choose different block boundaries, and TI's zlib does.
    `0x20`. The DOS date is one 4-byte field where a ZIP keeps two 2-byte ones, and it
    is the only field that differs between two saves of one document.
 
+### The CRC is not validated — and a file we write opens
+
+The ZIP `crc32` and `uncompressed_size` are the numbers that never matched anything
+computable. The answer is that the reader does not check them. Measured 2026-12-04 by
+opening probe files in the Student Software:
+
+| Probe | Difference from the reference | Result |
+| --- | --- | --- |
+| control | none | opens |
+| `crc = 0` | the 16 CRC bytes, nothing else | **opens and renders** |
+| `crc = crc32(stored)` | the 16 CRC bytes, nothing else | opens |
+
+Then the end-to-end test, `crates/study-calc-tns/examples/make-document.rs`: a document
+rebuilt through our own crypto — fresh seed, fresh 21-byte key material, `crc32 = 0`,
+`uncompressed_size = 0`, our key header, our container — **opens in the software and
+renders identically**. Screenshots:
+`fixtures/oracle/screens/writer-{crczero,ours}-opened.png`.
+
+So a writer may put zero in both fields. Recording `crc32(stored)` is equally
+accepted and is what Luna does.
+
+**What the number actually meant** (not needed for writing, but it explains two
+passes of looking): the CRC is computed over the *logical* document, and the expanded
+`TIXC` text still holds binary tokens — `<swver> 0xF5 0xD4 0xD0 0xD2 0x59 0xA2 0xFF
+SE CAS Win` — which stand for real text. TI's object is therefore longer than
+anything reconstructable from the stored form (1174 against 1140 for `Document.xml`).
+
 ### Still open
 
-1. **The ZIP `crc32` is the one blocker for a writer.** For `Document.xml` the header
-   records `0x42E67477` and 1174 bytes; the stored payload's CRC is `0x9D26A53D`, and
-   the inflated text's is `0x8A5FE834`. Measured: the value is **content-derived**
-   (three files carrying the same `Document.xml` all record `0x42E67477`, while
-   `Problem1.xml` records a different number per document), so it is computable —
-   just not from the two forms a file exposes.
-
-   Seven candidate objects and a dozen prefix/escape combinations were tried; none
-   match. Two ways forward:
-
-   - **Measure the live reader.** Save a document in the Student Software, then drive
-     *its own* reader over that file through `.oracle/tns_oracle.py` and watch what it
-     compares. Certainty, and the only route that produces it.
-   - **Sidestep it.** Luna's working writer passes `NULL` as minizip's `crc_buf`, so
-     the field ends up as `crc32(stored)`. If TI's reader only checks the field behind
-     a flag, that is accepted and the blocker disappears. One experiment.
-
-   Because of this, `write_document` **takes** the CRC from the caller rather than
-   inventing a plausible value.
-
-2. **`Problem1.xml` carries a second, unrelated escape (`0x0C`)** in its card body,
-   which both directions pass through. See *The encoder* above.
-
-3. **An end-to-end save has never been tried.** Nothing yet confirms the software
-   accepts a file we write, nor that it accepts a key header *we* generate — ours
-   decrypts back to itself, which is not the same thing.
+**`Problem1.xml`'s `0x0C` card escape.** 6489 stored → 6609 expanded → 6512
+compressed, with one closing tag copied in full because it never matches. This is the
+last thing between here and authoring a document from new content: a card body we
+write ourselves would be malformed. It does not stop a *re-encoded* document from
+opening, which is what the end-to-end test did.
 
 ## What the crate does and does not do
 

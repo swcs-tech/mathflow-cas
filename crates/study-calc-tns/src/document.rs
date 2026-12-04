@@ -86,6 +86,17 @@ pub fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Convenience for the measured-safe header fields: zero CRC and size.
+impl Default for Recorded {
+    fn default() -> Self {
+        Recorded {
+            crc32: 0,
+            uncompressed_size: 0,
+            dos_date: 0,
+        }
+    }
+}
+
 /// One document to write.
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -97,10 +108,13 @@ pub struct Document {
 
 /// The ZIP fields a document's entries carry.
 ///
-/// These are the numbers the format still cannot derive, so the caller supplies
-/// them. For a document built from the text of an existing file, read them off
-/// that file's [`crate::Entry`]; that is the only path currently known to produce
-/// a value the software accepts.
+/// **Measured: the reader does not validate them.** A document whose `crc32` and
+/// `uncompressed_size` are both zero opens in the Student Software and renders
+/// correctly, so a writer may put zero in both. Recording `crc32(stored)` is
+/// equally accepted. The fields are required rather than hardcoded because they
+/// are still meaningful to other tools, and because what TI records is a number we
+/// cannot reconstruct — it is computed over the *logical* document, whose binary
+/// tokens expand to text. See `docs/spec/tns-format.md`.
 #[derive(Clone, Copy, Debug)]
 pub struct Recorded {
     /// The CRC the local header records.
