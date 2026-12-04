@@ -27,6 +27,9 @@ use study_calc_value::{
 };
 
 mod eigen;
+mod variables;
+
+pub use variables::Variables;
 
 /// Why an expression has no value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +139,21 @@ pub fn evaluate_input(
     evaluate_with(&expression, settings, system)
 }
 
+/// [`evaluate_input`] with the document's variables in scope.
+///
+/// A command still goes to the algebra system whole; only the evaluator's own
+/// answers see the store, so `factor(x^2-1)` stays the CAS's job while `x^2`
+/// reads the value `x` holds.
+pub fn evaluate_input_in(
+    input: &str,
+    settings: &Settings,
+    system: &mut dyn Cas,
+    scope: &Scope<'_>,
+) -> Result<Number, EvalError> {
+    let expression = parse(input).map_err(|error| EvalError::Syntax(error.to_string()))?;
+    evaluate_with_scope(&expression, settings, system, scope)
+}
+
 /// Evaluates with an algebra system on hand, so `factor(x^2-1)` typed at the
 /// entry line works like the device's menu command.
 ///
@@ -145,6 +163,16 @@ pub fn evaluate_with(
     expression: &Expr,
     settings: &Settings,
     system: &mut dyn Cas,
+) -> Result<Number, EvalError> {
+    evaluate_with_scope(expression, settings, system, &Scope::default())
+}
+
+/// [`evaluate_with`] with the document's variables in scope.
+pub fn evaluate_with_scope(
+    expression: &Expr,
+    settings: &Settings,
+    system: &mut dyn Cas,
+    scope: &Scope<'_>,
 ) -> Result<Number, EvalError> {
     if let Expr::Call(name, args) = expression {
         // Q1: a 2x2 matrix is answered exactly here, before the algebra system
@@ -235,7 +263,7 @@ pub fn evaluate_with(
             };
         }
     }
-    evaluate(expression, settings)
+    evaluate_in(expression, settings, scope)
 }
 
 /// The command a typed name asks the CAS for, when it is one.

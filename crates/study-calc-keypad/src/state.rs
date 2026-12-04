@@ -97,6 +97,8 @@ pub enum Template {
     Absolute,
     /// `10^`, the `EE` template.
     TenPower,
+    /// `e^`, the exponential.
+    Exp,
 }
 
 impl Template {
@@ -114,6 +116,7 @@ impl Template {
             Template::Fraction => "‸/",
             Template::Absolute => "|‸|",
             Template::TenPower => "10^‸",
+            Template::Exp => "e^‸",
         }
     }
 }
@@ -247,12 +250,19 @@ fn action_for(key: Key, modifiers: Modifiers, context: Context) -> Action {
             Key::Right => Action::Move(Motion::End),
             Key::Enter => Action::NotModelled("2nd+enter: approximate"),
             Key::Num3 => Action::InsertGlyph('π'),
+            // `sto→` is the second legend of `var`, which is how the device's own
+            // store sign reaches the entry line.
+            Key::Var => Action::InsertGlyph('→'),
             Key::Num5 => Action::NotModelled("2nd+5: units"),
             _ => plain(key, context),
         };
     }
     if modifiers.control {
         return match key {
+            // The CX II's blue legends are `ctrl`'s, and `sto→` is the one over
+            // `var` — which is how a store is typed on the handheld this app
+            // models.
+            Key::Var => Action::InsertGlyph('→'),
             Key::LeftParen => Action::InsertGlyph('{'),
             Key::RightParen => Action::InsertGlyph('}'),
             Key::Square => Action::Template(Template::Absolute),
@@ -319,8 +329,21 @@ fn plain(key: Key, context: Context) -> Action {
         Key::Apps => Action::Open(Screen::Apps),
         Key::Scratchpad => Action::Open(Screen::Scratchpad),
 
+        // The templates of the number block.
+        Key::Exp => Action::Template(Template::Exp),
+        Key::TenPower => Action::Template(Template::TenPower),
+        Key::Pi => Action::InsertGlyph('π'),
+        Key::Space => Action::Insert(" ".into()),
+
         // A letter arrives through the palette.
         Key::Letter(letter) => Action::Insert(letter.to_ascii_lowercase().to_string()),
+
+        // Keys whose action is a screen or a menu rather than a character.
+        Key::Save => Action::NotModelled("save"),
+        Key::Center => Action::NotModelled("touchpad click"),
+        Key::Question => Action::NotModelled("?!: help"),
+        Key::Units => Action::NotModelled("units and conversions"),
+        Key::Templates => Action::NotModelled("templates"),
 
         // Modifiers and `on` are handled before this, so reaching here is a bug
         // in `action`, not a device behaviour.

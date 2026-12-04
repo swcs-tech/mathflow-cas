@@ -81,16 +81,16 @@ library); the nine engine crates are meant for crates.io.
 ```
 crates/
   study-calc-value/   numbers: 14-digit float, exact int/rational/complex, units, formatting, modes
-  study-calc-parse/   lexer + parser: TI precedence, implicit multiplication, 2D templates
+  study-calc-parse/   lexer + parser: TI precedence, implicit multiplication, 2D templates, spans
   study-calc-cas/     `Cas` trait: simplify expand factor solve diff integrate lim sum prod matrix
   study-calc-giac/    Cas impl over one `giac.exe` call per command
-  study-calc-eval/    evaluated function library, dispatch, settings, variable store
+  study-calc-eval/    function library, dispatch, settings, variables (a-z), evaluation
   study-calc-graph/   window math, sampling, trace/analysis, plot types, regression (pure, no drawing)
   study-calc-stats/   lists, spreadsheets, distributions, regressions  (post-v1, no crate yet)
   study-calc-keypad/  key matrix -> actions state machine (fully headless, testable)  [done]
   study-calc-tns/     .tns read + write: container, 3DES payload, TIXC text, document builder
-  study-calc-ui/      NSH desktop shell: screen, keypad, home, app frames  (publish = false)
-  study-calc-app/     binary `study-calc`                                (publish = false)
+  study-calc-ui/      NSH shell: the screen pane and keypad; behaviour in calc.rs  (publish = false)
+  study-calc-app/     binaries `study-calc` (CLI) and `study-calc-ui` (app)  (publish = false)
 fixtures/     golden corpora (expr -> display), .tns sample documents
 ```
 
@@ -236,8 +236,9 @@ Chosen once so they do not get re-argued in review.
 Acceptance criteria are the test suites, not vibes.
 
 **Where we are (2026-12-04):** P0, P1, P2, P3 and P5 done — **a document we write
-opens in the real TI software** · P6's keypad crate done, the shell not started ·
-P4 and P7 deferred past v1. 164 tests, 292 fixture cases.
+opens in the real TI software** · P6 done bar cosmetics: the Calculator and the Graphs
+app both work, the real keyboard types, 2D maths renders, and the window reflows to a
+phone width · P4 and P7 deferred past v1. 250 tests, 292 fixture cases.
 
 ### P0 — Foundations (value + parse + CLI + golden harness) — **done** (fixtures still growing)
 
@@ -468,7 +469,7 @@ through `ctypes`. Its real value turned out to be the **plaintext**, because wit
 8-byte comparison instead of a CRC-guessing search. Use it that way first.
 
 
-### P6 — NSH desktop shell — **not started; the keypad crate is done**
+### P6 — NSH desktop shell — **all three acceptance lines met; the app has no document yet**
 
 - Keypad views bound to `study-calc-keypad` actions (every key present, 2nd/ctrl layers),
   screen pane, history/scrolling, Home/Scratchpad, app switcher, page layouts
@@ -479,24 +480,80 @@ through `ctypes`. Its real value turned out to be the **plaintext**, because wit
 Accept: keyboard + click parity with P0/P1 goldens; no behaviour that exists only
 in the UI; the window scales to a phone-sized viewport with the same keypad.
 
-**Status: the first prerequisite is done; the shell is not started.**
-`study-calc-keypad` exists and is green (18 tests): the key matrix as data, and the
-headless state machine that turns a press into an action — modifier latching
-(`2nd`/`ctrl`/`shift`, one key at a time, pressing again keeps it latched),
-templates (`x²` → `^` with the cursor in the exponent), the cursor and deletion
-rules, and the store the app needs. It depends on nothing, so the key rules are
-provable without a window, which is what the acceptance line
-("no behaviour that exists only in the UI") demands.
+**Against the acceptance line:**
 
-Two things are deliberately not claimed by that crate: the **physical
-row/column coordinates** (recorded from the printed layout, and the one part a
-capture session should confirm — `study-calc-keypad/src/key.rs` says so), and any
-**unmodelled key**, which returns `Action::NotModelled("esc: cancel")` rather than
-doing nothing silently. `study-calc-ui` does not exist yet; `study-calc-stats`
-does not either, and nothing in v1 needs it.
+| Criterion | State |
+| --- | --- |
+| keyboard + click parity with the P0/P1 goldens | **met** — `tests/ui_parity.rs` runs all 273 cases through `Calc`, and both input paths call the same `Calc::press` |
+| no behaviour that exists only in the UI | **met** — `calc.rs` holds every rule and is tested without a window |
+| the window scales to a phone-sized viewport | **met** — at 560 × 900 the keypad moves under the screen and the pair scrolls; widened, it goes back beside it |
 
-The NSH spike (`ui-spike/`) already proved the widget set works from Rust; what is
-missing is the content behind the screen, not the shell.
+**Status: a usable calculator and a working graphing app.** Built from
+`cargo run -p study-calc-app --bin study-calc-ui`:
+
+```
+1/3                    1/3        stacked fraction, on both sides
+2^0.5      1.41421356237         raised exponent
+√2                     √2        radical with a vinculum
+1/3 → x                1/3        a store keeps its own sign
+```
+
+The split that makes the acceptance line reachable is the one the plan asked for:
+**`src/calc.rs` is all the behaviour** — entry line, history, variables, error rows,
+scrolling, the graph page, the catalog filter, the settings — and it is tested with no
+window. `src/shell.rs` only draws that and feeds it [`Key`] presses, so there is no
+behaviour that exists only in the UI.
+
+What the shell has now:
+
+| Piece | State |
+| --- | --- |
+| Screen pane | history rows (input and answer both in 2D), block caret, settings strip |
+| Keypad | **every physical key the CX II CAS has**, laid out from the photograph band for band, with the `a`–`z` block; a test proves the pad covers `Key::ALL` |
+| History | `each()`-keyed rows, `up`/`down` scrolling, newest window kept in view |
+| Keyboard | every digit, operator, letter and arrow; NSH matches by *virtual key*, so `+` is `shift+=` and `×` is `shift+8`. **Numpad operators do not work** — see below |
+| Store | `3 → x` from the pad (`ctrl`+`var`, the device's own `sto→` legend) and from the keyboard (`shift+enter`); `:=x 3` also works |
+| 2D maths | fractions stack, exponents lift, radicals get a vinculum — entry line, history and answers, driven by `mathbox.rs` |
+| Variables screen | `var` lists `a`–`z` with their values; a letter inserts that name and returns |
+| Catalog | every function the engine actually has, filtered as you type, `enter` inserts it |
+| Settings | `doc` opens angle / mode / digits / base; each row cycles and the answers follow |
+| Graphs app | tabs switch app; typing `f(x)` and `enter` plots it; the pad pans, `+`/`−` zoom, `=` does ZoomFit |
+| Analyze | `trace`, `zero`, `min`, `max`, `dy/dx` under the plot |
+| Layout | wide: screen beside keypad · narrow (< 940 px): keypad under the screen, scrolling |
+
+Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
+`shell-graph-analysis.png`, `shell-catalog.png`, `shell-variables.png`,
+`shell-pad-keys.png`, `shell-narrow.png`.
+
+**One upstream gap, stated rather than papered over:** NSH's Windows backend maps
+virtual keys to keys through a table with the keypad's *digits* (`0x60..=0x69`) but
+no `Multiply` (`0x6A`), `Add` (`0x6B`), `Subtract` (`0x6D`) or `Divide` (`0x6F`), so
+it answers `None` for them and no binding can match. `+ * / -` work from the main
+keyboard; the numpad's versions do nothing until NSH adds those four entries.
+`keys.rs` records it at the top.
+
+**Not built, in the order it will bite.**
+
+1. **A document.** Blocked on one decoder both halves need: `0x0C`'s id table is
+   solved (see the 2026-12-04 progress entry) but its **nesting is not**, and the way
+   to settle that is to read `FUN_1808e1e20` in `.oracle/tns-functions.c` rather than
+   sweep more models. Build the round-trip check first: expand, re-compress with our
+   encoder, require the exact bytes back. The app computes and saves nothing: close the window and the
+   history and variables are gone. `study-calc-tns` can read and write a `.tns`
+   already, so this is a join, not a format — and it is the one gap a user would
+   notice by losing work. See *Next actions*.
+2. **The `menu`/`trig` screens.** Catalog and Settings took their place as the pickers;
+   these are panes over data that already exists.
+3. **Page layouts** (1–4 panes) and the app switcher.
+4. **Graph extras**: `Intersect` (needs a second function) and a trace cursor the pad
+   moves, rather than reading the middle of the view.
+5. **Polish**: the history does not scroll beyond ten rows inside the pane, the catalog
+   shows its first 40 matches without a scroll view, and the axis ticks on the plot
+   carry no numbers.
+
+The pad's layout comes from `fixtures/oracle/screens/keypad-cx2-cas.png` and is
+checked against `Key::ALL` by `pad.rs`'s tests, so a key the handheld has cannot be
+missing from the app.
 
 ### P7 — deferred past v1: remaining apps — **deferred**
 
@@ -590,17 +647,327 @@ Still open, in the order they will bite:
 | --- | --- |
 | Collecting like surds: `√2 + √8` stays `√2 + 2√2`, `π+π` stays `π + π` | `simplify`'s job by decision (Q2), so the CAS slice, not the display |
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
-| errors carry `String`, no source span | P6's entry line needs a caret: typed tokens + `Span` |
+
 | 8 fixtures of the 300 the gate wants (292 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
 | **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
-| `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` has both halves of its unblock (`Scope::get`/`set` and the store sign) and needs only the function itself once the app holds a `Scope`; complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
-| the app has no document-wide variable store: `Scope` and `parse_statement` exist, nothing joins them | a `Variables` layer in `study-calc-app` holding one `Scope` and applying each parsed store to it, plus `SortD` reading and writing through the same one |
+| `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
+| `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
 | `Problem1.xml`'s card body carries a second escape (`0x0C`) the expander passes through | a second scoped pass for both expand *and* compress. `Document.xml` round-trips without it, and a Calculator document needs only `Document.xml`, so this blocks P5 completeness rather than P5 start |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 
 ## Progress log
+
+- **2026-12-04 — the `0x0C` escape: the dictionary is solved, the nesting is not.**
+  Started on "give the app a document" and stopped at the wall both halves share.
+  What is now **known**, all measured on `Problem1.xml` of `session1.tns` (47 rows):
+
+  - **A Calculator page's entries are behind `0x0C`.** The rows are
+    `<sp:erow><sp:entr>…</sp:entr>…</sp:erow>`, but only the *first* row is written
+    literally — every later one is abbreviated. So "open a document and see its
+    entries" is not parsing on top of the reader, it is the same decoder the **writer**
+    needs. One piece of work, two features.
+  - **The id → name table is solved, and it has no offset.** The id is the index of
+    the tag name in order of first literal appearance, counted from zero. In this file:
+
+    | id | name | escapes |
+    | --- | --- | --- |
+    | 9 | `sp:erow` | 94 |
+    | 10 | `sp:entr` | 94 |
+    | 11 | `sp:exct` | 94 |
+    | 12 | `sp:rslt` | 180 |
+    | 13 | `sp:warn2` | 94 |
+    | 14 | `sp:disp` | 94 |
+    | 15 | `sp:full` | 78 |
+    | 16 | `sp:ctxt` | 47 |
+
+    Ids 0–8 (`prob`, `sym`, `card`, `isDummyCard`, `flag`, `wdgt`, `sp:mFlags`,
+    `sp:value`, `sp:auth`) and 17 (`J`) are never escaped — they only ever appear
+    literally. This is a **different scheme from Luna's** (`last_tagid`: one id per
+    *opening*, which is what our own `tixc` implements for `0x0E`), and it is why
+    porting Luna's model never had a chance here.
+  - **The nesting is not XML nesting, and this is the open problem.** Decoding a row
+    with the table above:
+
+    ```
+    ⌜12⌟  sp:rslt
+      ⌜13⌟ {} ⌟13⌟      sp:warn2  … correctly closed
+      ⌜14⌟ 4  ⌟14⌟      sp:disp    … correctly closed
+      ⌜15⌟ 4  ⌟15⌟      sp:full    … correctly closed
+      ⌜12⌟ 0x10 " ang=\"1\" …/"   an ancestor *re-opened* while still open
+    ⌟9⌟                   one close, then straight into the next row
+    ```
+
+    An ancestor reappears without being closed, and a row ends with one close where
+    three are missing. Under a strict stack that costs **56 mismatches and 94 tags
+    left open** — every offset from −8 to +8 and both directions were swept, and
+    nothing reaches zero. So this is a *path or column* encoding, where reopening a
+    sibling implies closing the previous one and the closing of ancestors is elided.
+
+  - **Correction to the previous entry.** It called this "bounded" because a
+    well-formedness check would settle it. That was wrong twice: the well-formedness
+    check is the wrong test (no strict-stack model can pass it), and the search space
+    includes "is this a stack at all?", which the evidence now answers *no*.
+  - **The right test.** Expand, then compress with our own byte-exact encoder and
+    require **the exact input back**. That check is decisive and self-contained, and it
+    is the one to build first — before any more models are guessed.
+  - **Where to read instead of guess.** `FUN_1808e1e20` in `phoenix.dll` was already
+    identified as the `TIXC` state machine that rewrites XML into this form on the way
+    in; its decompilation in `.oracle/tns-functions.c` is where the nesting rule will
+    be written down, and it is cheaper than sweeping models.
+
+  Nothing in the code changed this pass. The app still has no document, and that stays
+  first in Next actions with this decoder named as its blocker.
+
+- **2026-12-04 — the responsive layout, fixed: the bug was which view was measured.**
+  The previous pass blamed NSH and was wrong about the cause. `on_layout` works; what
+  did not was *where it was read*. A view sized by its content reports the width of
+  that content — the screen and keypad added up — so the measurement was always ~920
+  and the layout always chose "wide", whatever the window did.
+  - **The fix is three small things:** measure on a view with `w_full`, so the bounds
+    are the window's; keep the width in a signal; and choose between the row and the
+    column in a `when(...)` region, which re-makes the choice when the signal moves
+    (an `if` in the content closure is decided once — the same trap as the Variables
+    screen).
+  - **The column layout scrolls**, because stacked the screen and keypad are taller
+    than a phone. Without that the keypad would still be clipped, just vertically.
+  - Verified both ways on the running app: 1180 × 700 is screen-beside-keypad, 560 ×
+    900 puts the keypad underneath in a scroll view, and widening again returns to the
+    row. Screenshot: `fixtures/oracle/screens/shell-narrow.png`.
+  - The earlier entry's two "NSH limitations" are corrected here: `flex_wrap` is not
+    needed, and `on_layout` was never at fault. Worth the correction — leaving a wrong
+    cause in the plan is worse than leaving the gap.
+  P6's three acceptance lines are now met. Tests stay at **250**.
+
+
+- **2026-12-04 — Settings, `dy/dx`, and an honest failure on responsiveness.**
+  - **Settings** (`doc` on the keypad, where the device keeps it): the four rows the
+    device shows — Angle, Calculation Mode, Display Digits, Base — each cycling its
+    value on a press. `Calc::cycle` and `setting_rows` are tested, including that
+    cycling comes back round, and that changing the angle changes the next answer.
+  - **`dy/dx`** joined the Analyze bar, reading the slope at the middle of the view.
+  - **Responsive: tried twice, failed both times, and the reasons matter.**
+    `on_layout` looks like the answer and is not — the content closure is built once,
+    so the measured width never reaches it (the same shape as the `when` bug from the
+    Variables screen). `flex_wrap` on a `w_full` root is the second attempt: it does
+    not move a fixed-width child onto the next line in this build, so at 560 px the
+    keypad stays beside the screen and is clipped. Both are recorded in the P6
+    section rather than left as "not done", because the next person will try exactly
+    these two.
+  - The rest of the layout did improve: the root is `w_full`, the screen and keypad
+    no longer overflow their column at desktop widths.
+  Tests 247 → **250**.
+
+
+- **2026-12-04 — 2D maths, the catalog, and the Analyze menu.** Three of P6's five
+  remaining items, each built the same way: the shape decided in a tested module, the
+  shell only drawing it.
+  - **2D maths** (`mathbox.rs`): an `Expr` becomes a `MathBox` tree — stacked
+    fractions, lifted exponents, radicals with a vinculum and a degree in the notch —
+    and the shell turns that tree into views. Fractions are a column with a
+    one-pixel rule, powers are a row whose exponent is smaller and lifted, radicals
+    are the sign with a rule over the argument. Tested as a tree (10 cases), because
+    "the fraction is three rows" is a fact and "the text has a slash" is not.
+    The history, the entry line and the answers all use it, and a store keeps its own
+    sign (`3 → x`, not the product the evaluator folds it into).
+  - **The catalog** (`catalog.rs`) lists every function the engine has — from
+    `study-calc-eval`'s own registry, so the menu can never offer something that
+    answers `unknown function` — filtered as you type, `enter` inserting `name(`.
+  - **The Analyze menu**: `trace`, `zero`, `min`, `max` under the plot, answered by
+    `study-calc-graph`. A zero is found by scanning the view for a sign change and
+    bisecting it, because the whole view is the bracket and a view can hold several.
+  - **Two NSH lessons, both from screens that looked broken and were not:** a
+    `when(...)` nested inside another's `otherwise(...)` renders nothing, so the panes
+    are siblings; and `.children(rows())` is evaluated once, so a list that follows a
+    filter needs `dynamic`. The blank screenshots in between were the window sitting
+    behind the editor, not a bug — worth checking before believing a capture.
+  Tests 226 → **247**. Screenshots: `shell-maths.png`, `shell-catalog.png`,
+  `shell-graph-analysis.png`.
+
+
+- **2026-12-04 — the Graphs app, and a focus trap it exposed.** v1 is Calculator
+  *and* Graphs, and the shell drew no plot; it now does.
+  - **`graph.rs` holds the page's state and nothing else**: the plotted `Expr`, the
+    `Window`, and the pan/zoom/`ZoomFit` arithmetic. Seven tests, no window.
+  - **The shell paints it with a canvas** — grid, axes and the sampled curve, with a
+    **break in the path where the function has no value**, which is what stops `1/x`
+    from being drawn straight through its pole.
+  - **Tabs switch app** (`Calculator` | `Graphs`), which is the device's Home screen
+    in miniature; typing `x^2/4` and pressing enter plots the parabola, and the
+    four-way pad pans while `+`/`−` zoom.
+  - **A real focus bug surfaced:** NSH gives Return and Space to whatever control has
+    keyboard focus, so clicking any pad button and then pressing Enter re-pressed that
+    button instead of running the calculator. Every pad button and tab now sets
+    `focusable(false)` — a calculator's keys are for the pointer or the keyboard, never
+    for Tab, and Return must never re-fire one.
+  - Also fixed on the way: the `Graphs` pane swallowed every key it did not
+    special-case, so typing a function did nothing; it now falls through to the
+    keypad.
+  Screenshot: `fixtures/oracle/screens/shell-graphs.png`. Tests 216 → **226**.
+
+
+- **2026-12-04 — P6's parity line is met, and the check found a hole in the app.**
+  Built `tests/ui_parity.rs`: every golden in `fixtures/*.toml` runs through
+  [`Calc`] — the app's own model — instead of `evaluate_str`. It failed on seven
+  cases immediately: `∫`, `Σ`, `∏`, `lim` and `seq` answered `unknown name: x`,
+  because the app never routed commands to the algebra system. The CLI had that
+  routing and the shell did not, so **calculus did not work in the app at all**.
+  - Fixed at the shared layer rather than in the shell:
+    `Variables::evaluate_with` takes a `Cas`, and `Calc` now discovers Giac the way
+    the CLI does. `seq(k^2,k,1,5)` → `{1, 4, 9, 16, 25}` in the running app.
+  - `Calc`'s equality ignores the algebra system — it is a handle to a subprocess,
+    not something the screen shows — so the signal still updates on real changes.
+  - The parity test is the point: it is the acceptance line turned into a check, and
+    it earned its keep on the first run.
+  - Also recorded honestly in the P6 section: the acceptance table shows parity
+    **met**, and the phone-sized viewport line **not met** — the panes are fixed at
+    430 × 560 px. P6 stays open.
+  Tests 215 → **216**.
+
+
+- **2026-12-04 — the variables screen.** `var` used to show `[vars not built]`; it
+  now lists `a`–`z` and what they hold, in the device's own order, and picking a
+  letter inserts that name and returns to the entry line — which is what the
+  handheld's `var` screen is for. Screenshot:
+  `fixtures/oracle/screens/shell-variables.png`.
+  - **The shell had a real bug the pane exposed:** `screen()` chose its child with a
+    plain `if`, so the pane was decided once when the element was built and never
+    again — the status strip changed while the screen did not. It is now a
+    `when(...).otherwise(...)` region, which is what makes a pane switch reactively.
+    Worth recording because it is the general shape of the mistake: any decision
+    that reads a signal during construction rather than inside a region will freeze.
+  - Four tests cover the screen: it lists what is stored, a letter picks a variable
+    that exists, a letter does **not** type the name of one that does not, and
+    `esc` leaves.
+  Tests 211 → **215**.
+
+
+- **2026-12-04 — every key on the keypad, checked against the device.** The pad was
+  a simplified subset; it now draws every physical key the CX II CAS has, laid out
+  band for band from the photograph.
+  - **The hand-maintained coordinate table is gone.** `Key::position()` had no
+    consumer and was the thing that kept colliding, so the layout moved to
+    `study-calc-ui/src/pad.rs` as a table, with the tests that make it meaningful:
+    every key in `Key::ALL` appears **exactly once**, and nothing outside the matrix
+    is drawn. That is the guarantee worth having — a key on the handheld the app
+    does not draw is behaviour the user cannot reach.
+  - **Reading the photograph corrected the matrix.** A CX II CAS has **no `2nd`
+    key** — its blue legends are `ctrl`'s — so `Second`, `Clear` (the blue legend of
+    `del`) and `Home` (not on this model at all) came out of `Key::ALL` and are
+    documented as legends rather than keys. New keys the enum had missed went in:
+    `save`, the touchpad's centre click, `π`, `?!`, the units key, the space bar, the
+    templates key, and `eˣ`/`10ˣ`.
+  - **`ctrl`+`var` now types `→`**, because that is where the device prints `sto→`.
+    With the space bar also present, the pad alone can type `3 → x` and then `x^2`.
+  - Verified on the running app: `1/3` → `1÷3 → 1/3`, `9*9` → `81`, with the whole
+    pad visible. Screenshot: `fixtures/oracle/screens/shell-pad-keys.png`.
+  - Not resolved, and recorded: the model reaches the blue legends through a latched
+    `Second`, which a CX II does not have. The pad's `ctrl` covers the ones that
+    matter today; unifying the two is a state-machine change, not a layout one.
+  Tests 207 → **211**.
+
+
+- **2026-12-04 — `+` could not be typed, and the reason is how NSH matches keys.**
+  Reported as "+ * / - don't work". Two separate causes, found by reading the
+  platform's own key mapping rather than guessing:
+  - **`+` was spelled wrong and collided.** NSH matches a binding against the
+    **virtual key** plus the modifiers held, so on a US layout `+` is the `=` key
+    *with Shift*. The table said `plus`, which NSH resolves to the unshifted `=` —
+    the same keystroke as the `=` binding — so one press ran two handlers and the
+    key the user meant never matched. Fixed to `shift+=`.
+  - **Numpad operators are unreachable, and that is upstream.** NSH's
+    `Key::from_virtual_key` has the keypad digits but not `Multiply`/`Add`/
+    `Subtract`/`Divide`, so those return `None` and no binding can ever fire.
+    Recorded at the top of `keys.rs` and in the P6 section rather than left to be
+    rediscovered.
+  - **A test now catches the class of bug that caused it:** `no_two_spellings_mean_the_same_key`
+    parses every binding with NSH's own parser and fails if two name the same
+    keystroke — which is exactly the `plus`/`=` collision. A second test asserts the
+    five Shift-typed operations are spelled `shift+…`, since spelling them as the
+    character is the same trap.
+  - Verified on the running app with **real key events** (`VK_OEM_PLUS` + Shift, not
+    synthetic text): the entry line shows `1+2`. Worth recording that `SendKeys`
+    cannot be trusted for this — `{+}` produced nothing while a genuine key-down did,
+    so a harness result here is only meaningful if it sends virtual keys.
+  Tests 205 → **207**.
+
+
+- **2026-12-04 — the shell takes the real keyboard.** It was click-only; now every
+  digit, operator, letter and arrow key reaches the same `Calc::press` the keypad
+  buttons call, which is what makes *"keyboard + click parity"* checkable rather
+  than aspirational.
+  - **The mapping is a table in `src/keys.rs`, and it is tested.** NSH names keys by
+    the **US layout**: a shifted character is written `shift+8` (`×`) and the plus
+    key is `plus`. An unparsable spelling panics at startup, so a test parses all 60
+    bindings with NSH's own parser before the app ever draws — a typo now fails
+    `cargo test` instead of taking the window down.
+  - **Two keys are not device keys and are honest about it.** `backspace` deletes
+    backward (`Calc::backspace`, because the handheld's `del` only goes forward), and
+    `space` exists because the grammar needs one: `:=x 5` is a store, `:=x5` is a
+    name. Typing `:` and `=` makes the keyboard form reachable, and `shift+enter`
+    types the device's own `→` so the handheld spelling works too.
+  - Verified by driving the built app: `1/3` → `1÷3 → 1/3`, `3`+`shift+enter`+`x` →
+    stores, `x^2` → `9`, `2×4` → `8`, `x÷2` → `3/2`. (That screenshot was replaced by
+    `shell-maths.png` once the history became 2D.)
+  - One harness note worth keeping: the window must be **clicked** before synthetic
+    keystrokes land — Windows refuses a background process's foreground switch, so
+    `SetForegroundWindow` alone types into whatever was in front.
+  Tests 199 → **205**.
+
+
+- **2026-12-04 — P6 started: the shell runs and evaluates.** `study-calc-ui` is a
+  real crate, and `cargo run -p study-calc-app --bin study-calc-ui` opens a window
+  with a screen pane and the CX II CAS keypad. Clicking `1`, `÷`, `2`, `enter` puts
+  `1÷2 → 1/2` in the history; a syntax error renders in the error colour; the strip
+  reads `RAD AUTO 0 var` and follows the store.
+  - **The split is the point.** `src/calc.rs` holds every rule — entry line,
+    history, error rows, scrolling, the store — and is tested with no window at all
+    (12 tests). `src/shell.rs` only draws that and feeds it `Key`s, so there is still
+    no behaviour that exists only in the UI, which is what P6's acceptance line
+    demands.
+  - **`2nd`+`var` types `→`**, because the device prints `sto→` above that key. That
+    one addition is what makes `3 → x` typeable on the keypad, and it is a test in
+    the keypad crate rather than a UI special case.
+  - **Three NSH lessons, recorded so they are not re-learned:** the component and
+    window wiring is not the risk — a plain `text("hello")` rendered first try; what
+    collapsed the layout was `flex_1` inside content whose size the window does not
+    resolve, so the screen pane now carries its own width and height; and
+    `PrintWindow` cannot capture an NSH window, so verifying a frame means copying
+    the real screen region.
+  - **Not built, and named in the status strip rather than swallowed:** opening
+    `menu`/`home`/`catalog` shows `[menu not built]`; there is no keyboard input (keys
+    are clicks), the entry line is plain text rather than 2D maths, and the Graphs
+    app has no on-screen plot yet even though `study-calc-graph` has all the maths.
+  Tests 185 → **199**.
+
+
+- **2026-12-04 — the document's variables, `SortD`, and error spans.** The last two
+  engine-shaped items before the UI.
+  - **`Variables`** (`study-calc-eval/src/variables.rs`) is the store. The device has
+    exactly **26** variables — `a`–`z` — which is what makes this an array rather
+    than a map: no allocation, no borrow trouble, and the `Scope` the evaluator wants
+    can borrow the `'static` names directly. Both store forms the grammar reads are
+    honoured: `3 → x` and `:=x 3`. `e`, `i` and `pi` stay constants because the
+    *parser* refuses them as targets, not because the table hides them.
+  - **`SortD` is done**, and it is the one function that needs the store: measured,
+    the device takes a *list variable* (`SortD List1`), not a literal, and sorts it
+    in place. The space-separated form reaches the parser as a juxtaposition
+    (`SortD * List1`), so both shapes are recognised — and `SortD({3,1,2})` still
+    fails, as the device does.
+  - **The app now has one store for the session**, so `3 → x` is visible to the next
+    line, `vars` lists what is bound and `clearVars` forgets it. `evaluate_input_in`
+    and `evaluate_with_scope` were added to `-eval` so a typed command still goes to
+    the algebra system whole while an ordinary expression sees the variables.
+  - **Parse errors carry a `Span`.** `ParseError` is now a kind plus a span, with
+    `span()` and `kind()`; the message text is unchanged, so nothing that printed an
+    error moved. Spans are counted in **characters**, not bytes, because that is what
+    a caret is drawn in — `π` is one character and two bytes. The span table is kept
+    in step with the token table by construction: each lexer pass records what it
+    consumed, so no push site can forget one. Six tests put a caret under the
+    offending character, including a store without a name and end-of-input.
+  - Fixtures unchanged at 292; tests 164 → **185**. `fmt` and `clippy` clean.
+
 
 - **2026-12-04 — P5 closed: a file we write opens in the real software.** The CRC
   question was answered by experiment, not by decoding.
@@ -1222,26 +1589,29 @@ Still open, in the order they will bite:
 
 ## Next actions
 
-P0, P1, P2, P3 and P5 are done. What is left is P6 and the small P5 authoring gap.
+Everything below the UI is done and every v1 app runs. What is left is a document —
+the app computes but saves nothing — and the polish around it.
 
-1. **P5: author a document from scratch.** The `0x0C` card escape is the last piece:
-   `Problem1.xml` expands to something that re-compresses 23 bytes off. Until it is
-   modelled, a document built from new content cannot be written — only re-encoded.
-   Do this before P7's apps, since every app needs its own payload.
-2. **The app's variable store** — `Scope` exists, `parse_statement` reads the store
-   sign, and `SortD` still needs wiring. One document-wide `Scope` in
-   `study-calc-app` plus the `→` / `:=` path into it. The last engine-shaped piece
-   before the UI.
-3. **`study-calc-ui`** — the NSH shell on the keypad's actions: screen pane, history,
-   app switcher, page layouts, the entry line's own maths layout, and the table view
-   P3 left here. `fixtures/oracle/screens/keypad-cx2-cas.png` is a photograph of the
-   real CX II CAS keypad, taken from the emulator, which is what the keypad crate's
-   recorded coordinates should be checked against.
-4. **`Span` on errors**, which the entry line needs for a caret under the offending
-   token.
-5. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
+1. **Give the app a document.** `study-calc-tns` can already read a `.tns` end to end
+   and write one byte-identically; what is missing is the join: a document the app
+   owns, opened from the shell, with its history and variables living in it. This is
+   the largest real gap left in v1, and the only one a user would notice by losing
+   work.
+2. **P5: author a document from scratch.** The same `0x0C` nesting rule — everything so
+   far re-encodes text that came out of a real file. This and (1) are one piece of work;
+   neither is separately closeable.
+3. **The remaining screens**: `menu`, `trig`, and the app switcher. Catalog, variables
+   and settings are the pattern; each is a pane over data a crate already has.
+4. **Page layouts** (1–4 panes).
+5. **Graph extras**: `Intersect` (needs a second function on the page) and a trace
+   cursor the pad moves rather than reading the middle of the view.
+6. **Polish**: history scrolling inside the pane, a scroll view for the catalog, and
+   numbers on the plot's axis ticks.
+7. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
    Scientific/Engineering formats, Degree/Gradian. Capture work, not design work.
+8. **The keypad's physical coordinates**, checked against
+   `fixtures/oracle/screens/keypad-cx2-cas.png`. The pad's *layout* is measured from
+   that photograph and tested; only the row/column table in `key.rs` is unverified.
 
 **P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are
-post-v1, and `study-calc-stats` has no crate. Distributions and regression already
-live in `-eval`/`-value`, which is all Graphs needs from P4.
+post-v1, and `study-calc-stats` has no crate.

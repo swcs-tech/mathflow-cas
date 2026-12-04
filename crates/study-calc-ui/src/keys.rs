@@ -1,0 +1,218 @@
+//! The host keyboard, mapped to the device's keys.
+//!
+//! A table rather than a match so it can be checked without a window: NSH's
+//! keystroke parser is pure, so a test proves that every spelling here is one NSH
+//! can bind — which is the failure that would otherwise panic at startup.
+//!
+//! The spellings are the **US layout**'s, because that is how NSH names keys: NSH
+//! matches a binding against the key's *virtual key* plus the modifiers held, so a
+//! character typed with Shift is written `shift+8` (the `8` key with Shift), not as
+//! the character itself.
+//!
+//! **The keypad's operators cannot be bound.** NSH's Windows backend maps virtual
+//! keys to keys through a table that has the keypad's *digits* (`0x60..=0x69`) but
+//! not `Multiply` (`0x6A`), `Add` (`0x6B`), `Subtract` (`0x6D`) or `Divide`
+//! (`0x6F`) — it answers `None` for them, so no binding can match. Typing `+ * / -`
+//! on the main keyboard works; on the numpad it does nothing until NSH grows those
+//! four entries.
+
+use study_calc_keypad::Key;
+
+/// The device's store sign, which `shift+enter` types.
+pub const ARROW: &str = "\u{2192}";
+
+/// What a host keystroke does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKey {
+    /// A key the handheld has, which the keypad crate already understands.
+    Device(Key),
+    /// Backspace: a PC keyboard key the handheld does not have, and the device's
+    /// `del` deletes forward, so it needs its own action.
+    Backspace,
+    /// Text a key types rather than a key press: `:` and `=` make `:=x 3`
+    /// reachable, a space separates a store from its value, and `shift+enter`
+    /// types the device's arrow.
+    Text(&'static str),
+}
+
+/// Every binding, in the order a keyboard has them.
+pub const KEYBOARD: &[(&str, HostKey)] = &[
+    // Digits, the point, and the operations.
+    ("0", HostKey::Device(Key::Num0)),
+    ("1", HostKey::Device(Key::Num1)),
+    ("2", HostKey::Device(Key::Num2)),
+    ("3", HostKey::Device(Key::Num3)),
+    ("4", HostKey::Device(Key::Num4)),
+    ("5", HostKey::Device(Key::Num5)),
+    ("6", HostKey::Device(Key::Num6)),
+    ("7", HostKey::Device(Key::Num7)),
+    ("8", HostKey::Device(Key::Num8)),
+    ("9", HostKey::Device(Key::Num9)),
+    (".", HostKey::Device(Key::Decimal)),
+    // `+` is Shift with the `=` key on a US layout, and NSH matches bindings
+    // by *virtual key*: `"plus"` would name the unshifted key, so it is `shift+=`.
+    ("shift+=", HostKey::Device(Key::Plus)),
+    ("-", HostKey::Device(Key::MinusOperator)),
+    ("shift+8", HostKey::Device(Key::Multiply)),
+    ("/", HostKey::Device(Key::Divide)),
+    ("shift+6", HostKey::Device(Key::Power)),
+    ("shift+9", HostKey::Device(Key::LeftParen)),
+    ("shift+0", HostKey::Device(Key::RightParen)),
+    (",", HostKey::Device(Key::Comma)),
+    // Running and editing the line.
+    ("enter", HostKey::Device(Key::Enter)),
+    ("escape", HostKey::Device(Key::Escape)),
+    ("tab", HostKey::Device(Key::Tab)),
+    ("up", HostKey::Device(Key::Up)),
+    ("down", HostKey::Device(Key::Down)),
+    ("left", HostKey::Device(Key::Left)),
+    ("right", HostKey::Device(Key::Right)),
+    ("delete", HostKey::Device(Key::Delete)),
+    ("backspace", HostKey::Backspace),
+    // A store, typed: `:=x 3` is the keyboard form the grammar reads, and
+    // `shift+enter` types the device's own sign so both spellings work.
+    ("space", HostKey::Text(" ")),
+    ("shift+;", HostKey::Text(":")),
+    ("=", HostKey::Text("=")),
+    ("shift+enter", HostKey::Text(ARROW)),
+    // The variables.
+    ("a", HostKey::Device(Key::Letter('a'))),
+    ("b", HostKey::Device(Key::Letter('b'))),
+    ("c", HostKey::Device(Key::Letter('c'))),
+    ("d", HostKey::Device(Key::Letter('d'))),
+    ("e", HostKey::Device(Key::Letter('e'))),
+    ("f", HostKey::Device(Key::Letter('f'))),
+    ("g", HostKey::Device(Key::Letter('g'))),
+    ("h", HostKey::Device(Key::Letter('h'))),
+    ("i", HostKey::Device(Key::Letter('i'))),
+    ("j", HostKey::Device(Key::Letter('j'))),
+    ("k", HostKey::Device(Key::Letter('k'))),
+    ("l", HostKey::Device(Key::Letter('l'))),
+    ("m", HostKey::Device(Key::Letter('m'))),
+    ("n", HostKey::Device(Key::Letter('n'))),
+    ("o", HostKey::Device(Key::Letter('o'))),
+    ("p", HostKey::Device(Key::Letter('p'))),
+    ("q", HostKey::Device(Key::Letter('q'))),
+    ("r", HostKey::Device(Key::Letter('r'))),
+    ("s", HostKey::Device(Key::Letter('s'))),
+    ("t", HostKey::Device(Key::Letter('t'))),
+    ("u", HostKey::Device(Key::Letter('u'))),
+    ("v", HostKey::Device(Key::Letter('v'))),
+    ("w", HostKey::Device(Key::Letter('w'))),
+    ("x", HostKey::Device(Key::Letter('x'))),
+    ("y", HostKey::Device(Key::Letter('y'))),
+    ("z", HostKey::Device(Key::Letter('z'))),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_binding_is_a_keystroke_nsh_can_name() {
+        // The check that matters: an unparsable spelling panics at startup, so a
+        // typo here would take the whole app down before it drew a pixel.
+        for (keystroke, _) in KEYBOARD {
+            assert!(
+                nsh_core::keymap::Keystroke::parse_with(keystroke, false).is_ok(),
+                "{keystroke:?} is not a keystroke NSH can bind"
+            );
+        }
+    }
+
+    #[test]
+    fn no_keystroke_is_bound_twice() {
+        let mut seen = HashSet::new();
+        for (keystroke, _) in KEYBOARD {
+            assert!(seen.insert(*keystroke), "{keystroke:?} is bound twice");
+        }
+    }
+
+    #[test]
+    fn no_two_spellings_mean_the_same_key() {
+        // The check that caught the `plus` bug: two spellings can parse to the
+        // *same* keystroke (`plus` and `=` both name the `=` key), and then one
+        // press runs two handlers while the key the user meant never matches.
+        let mut seen = HashSet::new();
+        for (keystroke, _) in KEYBOARD {
+            let parsed = nsh_core::keymap::Keystroke::parse_with(keystroke, false)
+                .expect("every binding parses, checked above");
+            assert!(
+                // The whole keystroke, modifiers included: `8` and `shift+8` are
+                // different keys, which is the point of the check.
+                seen.insert(format!("{parsed:?}")),
+                "{keystroke:?} names the same key as an earlier binding"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shifted_operations_are_reachable() {
+        // `+`, `*`, `(` and `)` all need Shift on a US layout, and the platform
+        // matches the key *underneath* plus the modifier — so each must be spelled
+        // `shift+…` or it never fires.
+        for wanted in ["shift+=", "shift+8", "shift+9", "shift+0", "shift+6"] {
+            assert!(
+                KEYBOARD.iter().any(|(keystroke, _)| *keystroke == wanted),
+                "{wanted} is not bound, so that operation cannot be typed"
+            );
+        }
+    }
+
+    #[test]
+    fn every_digit_is_on_the_keyboard() {
+        for digit in '0'..='9' {
+            let wanted = digit.to_string();
+            assert!(
+                KEYBOARD.iter().any(|(k, target)| *k == wanted
+                    && matches!(
+                        target,
+                        HostKey::Device(
+                            Key::Num0
+                                | Key::Num1
+                                | Key::Num2
+                                | Key::Num3
+                                | Key::Num4
+                                | Key::Num5
+                                | Key::Num6
+                                | Key::Num7
+                                | Key::Num8
+                                | Key::Num9
+                        )
+                    )),
+                "digit {digit} is not bound"
+            );
+        }
+    }
+
+    #[test]
+    fn every_variable_letter_is_on_the_keyboard() {
+        // 26 single-letter variables; a missing letter is a store the user cannot
+        // type.
+        let mut letters = 0;
+        for (keystroke, target) in KEYBOARD {
+            if let HostKey::Device(Key::Letter(letter)) = target {
+                assert_eq!(keystroke.len(), 1, "{keystroke:?} should be one character");
+                assert_eq!(Some(*letter), keystroke.chars().next());
+                letters += 1;
+            }
+        }
+        assert_eq!(letters, 26);
+    }
+
+    #[test]
+    fn the_store_sign_and_the_separator_are_typeable() {
+        // Without these two a keyboard could type a value but never store it.
+        assert!(KEYBOARD
+            .iter()
+            .any(|(_, target)| *target == HostKey::Text(" ")));
+        assert!(KEYBOARD
+            .iter()
+            .any(|(_, target)| *target == HostKey::Text(ARROW)));
+        assert!(KEYBOARD
+            .iter()
+            .any(|(_, target)| *target == HostKey::Text(":")));
+        assert_eq!(ARROW, "→");
+    }
+}

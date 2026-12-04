@@ -42,6 +42,24 @@ fn pressing_a_modifier_twice_leaves_it_latched() {
 }
 
 #[test]
+fn ctrl_var_types_the_store_sign() {
+    // The photograph of the CX II shows `sto→` as the *blue* legend over `var`,
+    // and this model's blue modifier of a CX II is `ctrl`.
+    let line = type_keys(&[Key::Control, Key::Var]);
+    assert_eq!(line, "→");
+    assert!(study_calc_parse::parse_statement(&format!("3{line}x")).is_ok());
+}
+
+#[test]
+fn second_var_types_the_store_sign() {
+    // The device prints `sto→` above `var`; that is how a store is typed on the
+    // handheld, so the keypad has to produce the same sign the grammar reads.
+    let line = type_keys(&[Key::Second, Key::Var]);
+    assert_eq!(line, "→");
+    assert!(study_calc_parse::parse_statement(&format!("3 {line} x")).is_ok());
+}
+
+#[test]
 fn second_changes_what_a_key_means() {
     // `2nd` + `x²` is a root, and `2nd` + `(` is a matrix bracket.
     assert_eq!(type_keys(&[Key::Second, Key::Square]), "√()");
@@ -142,17 +160,6 @@ fn a_keystroke_number_matches_its_legend() {
     for (key, digit) in digits {
         assert_eq!(key.legend(), digit);
         assert_eq!(State::new().press(key), Action::Insert(digit.to_string()));
-    }
-}
-
-#[test]
-fn no_two_keys_share_a_position() {
-    use std::collections::HashSet;
-    let mut seen = HashSet::new();
-    for key in Key::ALL {
-        if let Some(position) = key.position() {
-            assert!(seen.insert(position), "{:?} collides at {position:?}", key);
-        }
     }
 }
 

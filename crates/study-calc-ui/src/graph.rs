@@ -1,0 +1,366 @@
+//! The Graphs app's state: which function is plotted, and the window it is seen in.
+//!
+//! Behaviour only — no drawing and no window. What the canvas does is read this and
+//! paint; everything a test needs (which expression is plotted, what it samples to,
+//! how far the view pans) is answerable here.
+
+use study_calc_graph::{sample, Curve, Point, Window};
+use study_calc_parse::{parse, Expr};
+use study_calc_value::Settings;
+
+/// What the device's Analyze menu offers, as far as this page asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Analysis {
+    /// The curve's value at the middle of the view, which is where the trace starts.
+    Trace,
+    /// A zero inside the view.
+    Zero,
+    /// The lowest point inside the view.
+    Minimum,
+    /// The highest point inside the view.
+    Maximum,
+    /// The slope at the middle of the view, the device's `dy/dx`.
+    Slope,
+}
+
+/// The graph page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graph {
+    /// The plotted expression, once the user has entered one.
+    pub curve: Option<Expr>,
+    /// The visible rectangle.
+    pub window: Window,
+    /// Why the last entry was refused, if it was.
+    pub error: Option<String>,
+}
+
+impl Default for Graph {
+    fn default() -> Self {
+        Graph {
+            curve: None,
+            window: Window::standard(),
+            error: None,
+        }
+    }
+}
+
+impl Graph {
+    /// An empty graph page on the device's standard window.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Plots `input` as `f(x)`.
+    ///
+    /// The expression is not evaluated here beyond the parse: a function may be
+    /// undefined at some `x` and that is not an error, it is a gap in the curve.
+    /// An expression that is not about `x` at all still plots — as a horizontal
+    /// line — which is what the device does with `f1(x)=3`.
+    pub fn set_curve(&mut self, input: &str) -> Result<(), String> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err("no expression".to_string());
+        }
+        match parse(trimmed) {
+            Ok(expression) => {
+                self.curve = Some(expression);
+                self.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// The curve, ready to sample.
+    #[must_use]
+    pub fn curve_for(&self, settings: &Settings) -> Option<Curve<'_>> {
+        self.curve
+            .as_ref()
+            .map(|expression| Curve::new(expression, *settings))
+    }
+
+    /// `count` points across the window, `None` where the function has no value.
+    #[must_use]
+    pub fn points(&self, settings: &Settings, count: usize) -> Vec<Option<Point>> {
+        match self.curve_for(settings) {
+            Some(curve) => sample(&curve, &self.window, count),
+            None => Vec::new(),
+        }
+    }
+
+    /// Pans the view by a fraction of itself, which is what the four-way pad does.
+    pub fn pan(&mut self, dx: f64, dy: f64) {
+        let (x, y) = (self.window.width() * dx, self.window.height() * dy);
+        self.window = Window {
+            x_min: self.window.x_min + x,
+            x_max: self.window.x_max + x,
+            y_min: self.window.y_min + y,
+            y_max: self.window.y_max + y,
+        };
+    }
+
+    /// Zooms about the centre: `factor` under 1 is closer in.
+    pub fn zoom(&mut self, factor: f64) {
+        let (cx, cy) = (
+            (self.window.x_min + self.window.x_max) / 2.0,
+            (self.window.y_min + self.window.y_max) / 2.0,
+        );
+        let half_width = self.window.width() / 2.0 * factor;
+        let half_height = self.window.height() / 2.0 * factor;
+        self.window = Window {
+            x_min: cx - half_width,
+            x_max: cx + half_width,
+            y_min: cy - half_height,
+            y_max: cy + half_height,
+        };
+    }
+
+    /// Runs one analysis over the visible x range.
+    ///
+    /// The device asks the user to move a cursor to a bracket first; here the range
+    /// is the view, which is the bracket a user has already chosen by zooming.
+    pub fn analyse(&self, settings: &Settings, what: Analysis) -> Result<String, String> {
+        let Some(curve) = self.curve_for(settings) else {
+            return Err("nothing to analyse: plot a function first".to_string());
+        };
+        let (from, to) = (self.window.x_min, self.window.x_max);
+        match what {
+            Analysis::Trace => {
+                let x = (from + to) / 2.0;
+                match curve.at(x) {
+                    Some(y) => Ok(format!("f({}) = {}", number(x), number(y))),
+                    None => Err(format!("no value at x = {}", number(x))),
+                }
+            }
+            Analysis::Zero => match find_zero(&curve, from, to) {
+                Some(x) => Ok(format!("zero at x = {}", number(x))),
+                None => Err("no zero in view".to_string()),
+            },
+            Analysis::Minimum => match study_calc_graph::extremum(&curve, from, to, false) {
+                Ok(point) => Ok(format!(
+                    "minimum ({}, {})",
+                    number(point.x),
+                    number(point.y)
+                )),
+                Err(_) => Err("no minimum in view".to_string()),
+            },
+            Analysis::Maximum => match study_calc_graph::extremum(&curve, from, to, true) {
+                Ok(point) => Ok(format!(
+                    "maximum ({}, {})",
+                    number(point.x),
+                    number(point.y)
+                )),
+                Err(_) => Err("no maximum in view".to_string()),
+            },
+            Analysis::Slope => {
+                let x = (from + to) / 2.0;
+                match study_calc_graph::derivative(&curve, x) {
+                    Some(slope) => Ok(format!("dy/dx at {} = {}", number(x), number(slope))),
+                    None => Err(format!("no slope at x = {}", number(x))),
+                }
+            }
+        }
+    }
+
+    /// `ZoomFit`: frame the curve in the current x range.
+    pub fn zoom_fit(&mut self, settings: &Settings) {
+        let points = self.points(settings, 400);
+        self.window = study_calc_graph::fit(&self.window, &points);
+    }
+}
+
+/// A zero inside `[from, to]`: the first sign change, bisected.
+///
+/// The whole view is the bracket, so a scan comes first — `zero` needs a change of
+/// sign inside the range it is given, and a view can hold several.
+fn find_zero(curve: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
+    const STEPS: usize = 200;
+    let mut previous = (from, curve.at(from)?);
+    for index in 1..=STEPS {
+        let x = from + (to - from) * index as f64 / STEPS as f64;
+        let Some(y) = curve.at(x) else {
+            continue;
+        };
+        if y == 0.0 {
+            return Some(x);
+        }
+        if (previous.1 < 0.0) != (y < 0.0) {
+            return study_calc_graph::zero(curve, previous.0, x).ok();
+        }
+        previous = (x, y);
+    }
+    None
+}
+
+/// A number as the device writes it: `2`, not `2.000000000`.
+fn number(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() || trimmed == "-" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> Settings {
+        Settings::default()
+    }
+
+    #[test]
+    fn an_entered_expression_becomes_the_plotted_curve() {
+        let mut graph = Graph::new();
+        assert!(graph.curve.is_none());
+        assert!(graph.set_curve("x^2").is_ok());
+        // The tree prints itself in the engine's own spacing, so compare that way.
+        assert_eq!(
+            graph.curve.as_ref().map(ToString::to_string),
+            Some(parse("x^2").expect("parses").to_string())
+        );
+        // The sample at x = 2 is what the parabola is worth there.
+        let curve = graph.curve_for(&settings()).expect("a curve");
+        assert_eq!(curve.at(2.0), Some(4.0));
+    }
+
+    #[test]
+    fn a_syntax_error_is_reported_and_keeps_the_old_curve() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("plots");
+        assert!(graph.set_curve("x^").is_err());
+        assert!(graph.error.is_some());
+        // The previous curve is still there: refusing an entry must not blank the page.
+        assert!(graph.curve.is_some());
+    }
+
+    #[test]
+    fn an_empty_curve_samples_to_nothing_but_does_not_fail() {
+        let graph = Graph::new();
+        assert!(graph.points(&settings(), 100).is_empty());
+    }
+
+    #[test]
+    fn a_pole_is_a_gap_in_the_curve_not_an_error() {
+        let mut graph = Graph::new();
+        graph.set_curve("1/x").expect("plots");
+        let points = graph.points(&settings(), 401);
+        assert_eq!(points.len(), 401);
+        // The middle sample lands on x = 0, where the device plots nothing.
+        assert!(points.iter().filter(|point| point.is_none()).count() >= 1);
+        assert!(points.iter().flatten().any(|point| point.y.is_finite()));
+    }
+
+    #[test]
+    fn panning_moves_the_window_without_resizing_it() {
+        let mut graph = Graph::new();
+        let before = graph.window;
+        graph.pan(0.1, 0.0);
+        assert!(graph.window.x_min > before.x_min);
+        assert!((graph.window.width() - before.width()).abs() < 1e-9);
+        assert!((graph.window.height() - before.height()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zooming_keeps_the_centre_and_scales_both_axes() {
+        let mut graph = Graph::new();
+        let centre = (
+            (graph.window.x_min + graph.window.x_max) / 2.0,
+            (graph.window.y_min + graph.window.y_max) / 2.0,
+        );
+        graph.zoom(0.5);
+        assert!(
+            (graph.window.width() / 2.0 - 5.0).abs() < 1e-9,
+            "standard is 20 wide"
+        );
+        assert!(((graph.window.x_min + graph.window.x_max) / 2.0 - centre.0).abs() < 1e-9);
+        assert!(((graph.window.y_min + graph.window.y_max) / 2.0 - centre.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_zero_analysis_finds_the_first_crossing_in_view() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2 - 4").expect("plots");
+        // The standard window holds both zeros; the first from the left is -2.
+        let found = graph.analyse(&settings(), Analysis::Zero).expect("a zero");
+        assert_eq!(found, "zero at x = -2");
+    }
+
+    #[test]
+    fn the_extrema_are_found_inside_the_view() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("plots");
+        assert_eq!(
+            graph
+                .analyse(&settings(), Analysis::Minimum)
+                .expect("a minimum"),
+            "minimum (0, 0)"
+        );
+        graph.set_curve("-(x-1)^2 + 3").expect("plots");
+        assert_eq!(
+            graph
+                .analyse(&settings(), Analysis::Maximum)
+                .expect("a maximum"),
+            "maximum (1, 3)"
+        );
+    }
+
+    #[test]
+    fn trace_reads_the_middle_of_the_view() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("plots");
+        // The standard window is symmetric, so the middle is x = 0.
+        assert_eq!(
+            graph
+                .analyse(&settings(), Analysis::Trace)
+                .expect("a point"),
+            "f(0) = 0"
+        );
+    }
+
+    #[test]
+    fn the_slope_analysis_reads_the_middle_of_the_view() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("plots");
+        // The standard window's middle is 0, where `x^2` is flat.
+        assert_eq!(
+            graph
+                .analyse(&settings(), Analysis::Slope)
+                .expect("a slope"),
+            "dy/dx at 0 = 0"
+        );
+    }
+
+    #[test]
+    fn an_analysis_with_nothing_plotted_says_so() {
+        let graph = Graph::new();
+        let error = graph
+            .analyse(&settings(), Analysis::Zero)
+            .expect_err("refuses");
+        assert!(error.contains("plot a function"));
+    }
+
+    #[test]
+    fn a_curve_with_no_zero_in_view_is_reported() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2 + 1").expect("plots");
+        assert!(graph.analyse(&settings(), Analysis::Zero).is_err());
+    }
+
+    #[test]
+    fn zoom_fit_frames_a_curve_that_leaves_the_window() {
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("plots");
+        let before = graph.window.y_max;
+        graph.zoom_fit(&settings());
+        // `x^2` over the standard x range reaches 100, well past the default 6.7.
+        assert!(graph.window.y_max > before);
+    }
+}

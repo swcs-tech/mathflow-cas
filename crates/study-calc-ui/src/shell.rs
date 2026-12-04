@@ -1,0 +1,902 @@
+//! The NSH shell: a screen pane and the CX II CAS keypad.
+//!
+//! Everything here is *drawing and wiring*. A press goes to
+//! [`Calc::press`](crate::Calc::press) and whatever comes back redraws; no rule
+//! about what a key means or what an answer is lives in this file, so the app's
+//! behaviour is still proved by `cargo test` in `calc.rs`.
+
+use nsh_base::theme;
+use nsh_core::element::desktop::window as app_window;
+use nsh_core::prelude::*;
+
+use study_calc_keypad::{Key, Screen};
+use study_calc_value::{AngleUnit, NumberMode};
+
+use crate::calc::{Calc, Pane, Row};
+use crate::graph::Analysis;
+use crate::keys::HostKey;
+use crate::mathbox::{layout_entry, MathBox};
+use crate::pad::{LETTERS, ROWS};
+
+/// One key.
+fn key_button(calc: Signal<Calc>, key: Key) -> impl IntoElement + use<> {
+    let latches = matches!(key, Key::Second | Key::Control);
+    // A latched modifier is drawn in the accent colour, which is how the device's
+    // own lamp reads.
+    let lit = move || {
+        let modifiers = calc.get().modifiers();
+        latches
+            && match key {
+                Key::Second => modifiers.second,
+                Key::Control => modifiers.control,
+                _ => false,
+            }
+    };
+    view()
+        .focusable(false)
+        .w(px(46.0))
+        .h(px(34.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .bg(move || {
+            if lit() {
+                theme().primary
+            } else {
+                theme().muted
+            }
+        })
+        .active(|style| style.opacity(0.6))
+        .on_press(move || {
+            calc.update(|model| {
+                model.press(key);
+            });
+        })
+        .child(
+            text(legend_of(key))
+                .text_size(px(12.0))
+                .text_color(move || {
+                    if lit() {
+                        theme().primary_foreground
+                    } else {
+                        theme().foreground
+                    }
+                }),
+        )
+}
+
+/// Binds the host's keyboard to the same [`Calc`] the keypad drives.
+///
+/// Every binding goes through `Calc::press`, so a typed key and a clicked key do
+/// the same thing — which is what makes "keyboard + click parity" checkable rather
+/// than aspirational. A keystroke NSH cannot name is skipped with a warning instead
+/// of panicking, so a layout surprise degrades typing and not the app.
+fn bind_keyboard(calc: Signal<Calc>) {
+    for (keystroke, target) in crate::keys::KEYBOARD {
+        if nsh_core::keymap::Keystroke::parse_with(keystroke, false).is_err() {
+            log::warn!("skipping keyboard binding {keystroke:?}: NSH cannot name it");
+            continue;
+        }
+        let target = *target;
+        on_key(keystroke, move |_pressed| {
+            calc.update(|model| match target {
+                HostKey::Device(key) => {
+                    model.press(key);
+                }
+                HostKey::Backspace => model.backspace(),
+                HostKey::Text(text) => model.insert(text),
+            });
+        });
+    }
+}
+
+/// What a key prints. A letter key is the one case the table cannot answer.
+fn legend_of(key: Key) -> String {
+    match key {
+        Key::Letter(letter) => letter.to_uppercase().to_string(),
+        other => other.legend().to_string(),
+    }
+}
+
+/// One [`MathBox`] as views.
+///
+/// The three stacked shapes are drawn with layout rather than a canvas: a fraction
+/// is a column (numerator, a one-pixel rule, denominator), a power is a row whose
+/// exponent is smaller and lifted, and a radical is the sign with a rule over its
+/// argument. That keeps the text selectable and lets the rows size themselves.
+fn math(boxed: &MathBox, size: f32) -> AnyElement {
+    let ink = move || theme().foreground;
+    match boxed {
+        MathBox::Sym(glyphs) => text(glyphs.clone())
+            .text_size(px(size))
+            .text_color(ink)
+            .into_element(),
+        MathBox::Row(items) => {
+            let children: Vec<AnyElement> = items.iter().map(|item| math(item, size)).collect();
+            view()
+                .flex_row()
+                .items_center()
+                .children(children)
+                .into_element()
+        }
+        MathBox::Fraction(numerator, denominator) => view()
+            .flex_col()
+            .items_center()
+            .child(math(numerator, size))
+            .child(view().h(px((size * 0.08).max(1.0))).w_full().bg(ink))
+            .child(math(denominator, size))
+            .into_element(),
+        MathBox::Power(base, exponent) => view()
+            .flex_row()
+            .items_start()
+            .child(math(base, size))
+            .child(
+                view()
+                    .mt(px(-size * 0.35))
+                    .child(math(exponent, size * 0.7)),
+            )
+            .into_element(),
+        MathBox::Radical { degree, radicand } => {
+            let radical = text("√").text_size(px(size * 1.1)).text_color(ink);
+            let body = view()
+                .border_t(px((size * 0.08).max(1.0)))
+                .border_color(ink)
+                .px(px(2.0))
+                .child(math(radicand, size));
+            let mut row = view().flex_row().items_center();
+            if let Some(degree) = degree {
+                row = row.child(view().mt(px(-size * 0.4)).child(math(degree, size * 0.55)));
+            }
+            row.child(radical).child(body).into_element()
+        }
+        MathBox::Group(inner) => view()
+            .flex_row()
+            .items_center()
+            .child(text("(").text_size(px(size)).text_color(ink))
+            .child(math(inner, size))
+            .child(text(")").text_size(px(size)).text_color(ink))
+            .into_element(),
+    }
+}
+
+/// A line of entry text, drawn in 2D when it parses.
+///
+/// The device shows what you type as maths the moment it is maths: `1/3` becomes a
+/// stacked fraction as the `/` lands. We do the same when the text parses, and fall
+/// back to the plain characters while it is still being typed — a half-typed
+/// expression has no tree, and pretending otherwise would make the line flicker.
+fn entry_math(input: &str, size: f32) -> Option<AnyElement> {
+    layout_entry(input).map(|boxed| math(&boxed, size))
+}
+
+/// One history row: what was typed, and what came back.
+fn history_row(row: Row) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .px(px(10.0))
+        .py(px(3.0))
+        .child(
+            // The input is drawn from its own tree; a line that does not parse is
+            // shown as typed, which is what it is.
+            entry_math(&row.input, 13.0).unwrap_or_else(|| {
+                text(row.input.clone())
+                    .text_size(px(13.0))
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            }),
+        )
+        .child(if row.failed {
+            text(row.output.clone())
+                .text_size(px(13.0))
+                .text_color(move || theme().destructive)
+                .into_element()
+        } else {
+            // An answer is maths too: `1/3` stacks, `√2` gets its bar.
+            entry_math(&row.output, 14.0)
+                .unwrap_or_else(|| text(row.output.clone()).text_size(px(14.0)).into_element())
+        })
+}
+
+/// The entry line, with a block caret at the cursor.
+fn entry_line(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let caret = view()
+        .w(px(2.0))
+        .h(px(20.0))
+        .mx(px(1.0))
+        .bg(move || theme().foreground);
+    // The whole line as maths, while the caret is at the end. Editing in the middle
+    // of a stacked expression would need a caret per box; the plain form is honest
+    // about not having that yet.
+    let whole = move || {
+        let model = calc.get();
+        if model.cursor() == model.entry().chars().count() {
+            entry_math(&model.entry(), 17.0)
+        } else {
+            None
+        }
+    };
+    view()
+        .flex_col()
+        .px(px(10.0))
+        .py(px(6.0))
+        .child(view().flex_row().items_center().children(match whole() {
+            Some(boxed) => vec![boxed, caret.into_element()],
+            None => vec![
+                text(move || {
+                    calc.get()
+                        .entry()
+                        .chars()
+                        .take(calc.get().cursor())
+                        .collect::<String>()
+                })
+                .text_size(px(17.0))
+                .into_element(),
+                caret.into_element(),
+                text(move || {
+                    let model = calc.get();
+                    let rest: String = model.entry().chars().skip(model.cursor()).collect();
+                    if rest.is_empty() {
+                        " ".to_string()
+                    } else {
+                        rest
+                    }
+                })
+                .text_size(px(17.0))
+                .into_element(),
+            ],
+        }))
+}
+
+/// The strip under the entry line: the document settings, and any screen that is
+/// open but not built.
+fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let label = move || {
+        let model = calc.get();
+        let settings = model.settings();
+        let angle = match settings.angle {
+            AngleUnit::Radian => "RAD",
+            AngleUnit::Degree => "DEG",
+            AngleUnit::Gradian => "GRAD",
+        };
+        let mode = match settings.mode {
+            NumberMode::Exact => "EXACT",
+            NumberMode::Auto => "AUTO",
+            NumberMode::Approximate => "APPROX",
+        };
+        let base = format!("{angle}  {mode}  {} var", model.variables().names().len());
+        match model.pane() {
+            Pane::Scratchpad => base,
+            Pane::Variables => format!("{base}   vars"),
+            Pane::Catalog => {
+                let rows = model.catalog_rows().len();
+                format!(
+                    "catalog   {} match{}   {}",
+                    rows,
+                    if rows == 1 { "" } else { "es" },
+                    model.catalog_search()
+                )
+            }
+            Pane::Settings => format!("{base}   settings"),
+            Pane::Graphs => match model.graph().curve.as_ref() {
+                Some(expression) => {
+                    format!("{expression}   {}", window_label(model.graph().window))
+                }
+                None => "Graphs   type f(x) and press enter".to_string(),
+            },
+            // Named rather than swallowed: v1 has no catalog, menu or app switcher.
+            Pane::NotBuilt(screen) => format!("{base}   [{} not built]", screen_name(screen)),
+        }
+    };
+    view().px(px(10.0)).py(px(5.0)).child(
+        text(label)
+            .text_size(px(11.0))
+            .text_color(move || theme().muted_foreground),
+    )
+}
+
+/// The window as the device's own status line writes it, near enough to read.
+fn window_label(window: study_calc_graph::Window) -> String {
+    format!(
+        "x∈[{:.1},{:.1}] y∈[{:.1},{:.1}]",
+        window.x_min, window.x_max, window.y_min, window.y_max
+    )
+}
+
+/// A screen's name, without its debug formatting.
+fn screen_name(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Document => "doc",
+        Screen::Menu => "menu",
+        Screen::Catalog => "catalog",
+        Screen::Variables => "vars",
+        Screen::Trig => "trig",
+        Screen::Home => "home",
+        Screen::Scratchpad => "scratchpad",
+        Screen::Apps => "apps",
+    }
+}
+
+/// The screen pane: history, the entry line, the status strip.
+fn screen(calc: Signal<Calc>) -> AnyElement {
+    // A conditional region, not an `if`: the pane changes long after this element
+    // is built, so the choice has to be re-made when the signal moves.
+    // One region per pane, each showing only while its condition holds. Nesting
+    // `when` inside another's `otherwise` renders nothing, so they are siblings.
+    view()
+        .w(px(430.0))
+        .h(px(600.0))
+        .flex_col()
+        .gap(px(6.0))
+        .child(tabs(calc))
+        .child(
+            when(
+                move || calc.get().pane() == Pane::Variables,
+                move || variables_pane(calc),
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || calc.get().pane() == Pane::Catalog,
+                move || catalog_pane(calc),
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || calc.get().pane() == Pane::Graphs,
+                move || graph_pane(calc),
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || calc.get().pane() == Pane::Settings,
+                move || settings_pane(calc),
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || calc.get().pane() == Pane::Scratchpad,
+                move || scratchpad(calc),
+            )
+            .otherwise(view),
+        )
+        .into_element()
+}
+
+/// The scratchpad: history, the entry line, the status strip.
+fn scratchpad(calc: Signal<Calc>) -> AnyElement {
+    view()
+        .flex_col()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .flex_col()
+                .w_full()
+                .h(px(470.0))
+                .py(px(6.0))
+                // The history is the one dynamic list on the screen; `each` keeps
+                // a row's nodes when its key is unchanged, so typing does not
+                // rebuild every line.
+                .child(each(
+                    move || calc.get().visible().to_vec(),
+                    |row: &Row| (row.input.clone(), row.output.clone()),
+                    |row, _index| history_row(row.get()),
+                )),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(entry_line(calc))
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(status(calc))
+        .into_element()
+}
+
+/// The variables screen: what `a`–`z` hold.
+fn variables_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = move || {
+        let model = calc.get();
+        let listing = model.variable_listing();
+        if listing.is_empty() {
+            return vec![text("No variables")
+                .text_size(px(14.0))
+                .text_color(move || theme().muted_foreground)];
+        }
+        listing
+            .into_iter()
+            .map(|row| {
+                text(row)
+                    .text_size(px(15.0))
+                    .text_color(move || theme().foreground)
+            })
+            .collect()
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view()
+                .px(px(10.0))
+                .py(px(6.0))
+                .child(text("Variables").text_size(px(13.0))),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(view().flex_col().gap(px(4.0)).p(px(10.0)).children(rows()))
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text("a letter inserts that variable; esc leaves")
+                    .text_size(px(11.0))
+                    .text_color(move || theme().muted_foreground),
+            ),
+        )
+}
+
+/// The app tabs: Calculator, Graphs — what the device reaches from Home.
+fn tabs(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let tab = move |label: &'static str, pane: Pane| {
+        let lit = move || calc.get().pane() == pane;
+        view()
+            .focusable(false)
+            .px(px(12.0))
+            .py(px(5.0))
+            .rounded(px(4.0))
+            .bg(move || {
+                if lit() {
+                    theme().primary
+                } else {
+                    theme().muted
+                }
+            })
+            .active(|style| style.opacity(0.7))
+            .on_press(move || {
+                calc.update(|model| model.show(pane));
+            })
+            .child(text(label).text_size(px(12.0)).text_color(move || {
+                if lit() {
+                    theme().primary_foreground
+                } else {
+                    theme().foreground
+                }
+            }))
+    };
+    view()
+        .flex_row()
+        .gap(px(6.0))
+        .child(tab("Calculator", Pane::Scratchpad))
+        .child(tab("Graphs", Pane::Graphs))
+}
+
+/// The function catalog: what the engine answers, filtered as you type.
+fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = move || {
+        let model = calc.get();
+        let listing = model.catalog_rows();
+        if listing.is_empty() {
+            return vec![text("no function matches")
+                .text_size(px(13.0))
+                .text_color(move || theme().muted_foreground)
+                .into_element()];
+        }
+        let pick = model
+            .catalog_rows()
+            .first()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default();
+        listing
+            .into_iter()
+            .take(40)
+            .map(|(name, shape)| {
+                let chosen = name == pick;
+                view()
+                    .flex_row()
+                    .justify_between()
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(3.0))
+                    .bg(move || {
+                        if chosen {
+                            theme().primary
+                        } else {
+                            theme().background
+                        }
+                    })
+                    .child(text(name).text_size(px(13.0)).text_color(move || {
+                        if chosen {
+                            theme().primary_foreground
+                        } else {
+                            theme().foreground
+                        }
+                    }))
+                    .child(
+                        text(shape)
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view()
+                .px(px(10.0))
+                .py(px(6.0))
+                .child(text("Catalog").text_size(px(13.0))),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view().px(px(10.0)).py(px(4.0)).child(
+                text(move || {
+                    let search = calc.get().catalog_search().to_string();
+                    if search.is_empty() {
+                        "type to filter".to_string()
+                    } else {
+                        search
+                    }
+                })
+                .text_size(px(14.0))
+                .text_color(move || theme().foreground),
+            ),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view()
+                .flex_col()
+                .p(px(4.0))
+                // `dynamic`, not `children`: the filter changes long after this is
+                // built, and a plain `children` would freeze the first list.
+                .child(dynamic(rows)),
+        )
+}
+
+/// Doc → Settings: the document's own settings, one press per value.
+fn settings_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = move || {
+        let model = calc.get();
+        model
+            .setting_rows()
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, value))| {
+                view()
+                    .focusable(false)
+                    .flex_row()
+                    .justify_between()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(4.0))
+                    .bg(move || theme().muted)
+                    .active(|style| style.opacity(0.7))
+                    .on_press(move || {
+                        calc.update(|model| model.cycle(index));
+                    })
+                    .child(
+                        text(name)
+                            .text_size(px(13.0))
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(value)
+                            .text_size(px(13.0))
+                            .text_color(move || theme().primary),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view()
+                .px(px(10.0))
+                .py(px(6.0))
+                .child(text("Settings").text_size(px(13.0))),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(10.0))
+                .child(dynamic(rows)),
+        )
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text("press a row to change it; esc leaves")
+                    .text_size(px(11.0))
+                    .text_color(move || theme().muted_foreground),
+            ),
+        )
+}
+
+/// The plotting surface.
+const PLOT_W: f32 = 430.0;
+const PLOT_H: f32 = 470.0;
+
+/// Grid, axes and the sampled curve.
+///
+/// Nothing here decides anything: which function and which window come from
+/// [`Calc::graph`](crate::Calc::graph), and the sampling is `study-calc-graph`'s.
+fn plot(calc: Signal<Calc>) -> Painter {
+    let model = calc.get();
+    let window = model.graph().window;
+    let points = model.graph().points(model.settings(), 700);
+
+    let across = |x: f64| ((x - window.x_min) / window.width() * f64::from(PLOT_W)) as f32;
+    let down = |y: f64| ((window.y_max - y) / window.height() * f64::from(PLOT_H)) as f32;
+
+    let grid = rgb(0xd8dbe0);
+    let axis = rgb(0x9aa0a8);
+    let ink = rgb(0x1f6feb);
+
+    let mut painter = Painter::new()
+        .fill_color(rgb(0xffffff))
+        .fill_rect(0.0, 0.0, PLOT_W, PLOT_H)
+        .stroke_color(grid)
+        .line_width(1.0)
+        .begin_path();
+    // Ten columns and six rows, as the device's default grid.
+    for step in 0..=10 {
+        let x = PLOT_W * step as f32 / 10.0;
+        painter = painter.move_to(x, 0.0).line_to(x, PLOT_H);
+    }
+    for step in 0..=6 {
+        let y = PLOT_H * step as f32 / 6.0;
+        painter = painter.move_to(0.0, y).line_to(PLOT_W, y);
+    }
+    painter = painter
+        .stroke()
+        .stroke_color(axis)
+        .line_width(1.5)
+        .begin_path();
+    if window.x_min < 0.0 && window.x_max > 0.0 {
+        let x = across(0.0);
+        painter = painter.move_to(x, 0.0).line_to(x, PLOT_H);
+    }
+    if window.y_min < 0.0 && window.y_max > 0.0 {
+        let y = down(0.0);
+        painter = painter.move_to(0.0, y).line_to(PLOT_W, y);
+    }
+    painter = painter
+        .stroke()
+        .stroke_color(ink)
+        .line_width(2.0)
+        .begin_path();
+
+    // A gap is a real thing: `1/x` at 0, and a root of a negative, break the path
+    // rather than bridging it with a line that the function never draws.
+    let mut drawing = false;
+    for point in points.iter().flatten() {
+        let (x, y) = (across(point.x), down(point.y));
+        if !x.is_finite() || !y.is_finite() {
+            drawing = false;
+            continue;
+        }
+        painter = if drawing {
+            painter.line_to(x, y)
+        } else {
+            painter.move_to(x, y)
+        };
+        drawing = true;
+    }
+    painter.stroke()
+}
+
+/// The Graphs app.
+fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    view()
+        .w(px(PLOT_W))
+        .h(px(560.0))
+        .flex_col()
+        .gap(px(6.0))
+        .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(5.0))
+                .children(
+                    [
+                        ("trace", Analysis::Trace),
+                        ("zero", Analysis::Zero),
+                        ("min", Analysis::Minimum),
+                        ("max", Analysis::Maximum),
+                        ("dy/dx", Analysis::Slope),
+                    ]
+                    .into_iter()
+                    .map(|(label, what)| {
+                        view()
+                            .focusable(false)
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(4.0))
+                            .bg(move || theme().muted)
+                            .active(|style| style.opacity(0.7))
+                            .on_press(move || {
+                                calc.update(|model| model.analyse(what));
+                            })
+                            .child(text(label).text_size(px(12.0)))
+                            .into_element()
+                    }),
+                )
+                .child(
+                    text(move || calc.get().analysis().unwrap_or("").to_string())
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(entry_line(calc))
+                .child(
+                    text(move || {
+                        let model = calc.get();
+                        match model.graph().curve.as_ref() {
+                            Some(expression) => expression.to_string(),
+                            None => "f1(x) = ".to_string(),
+                        }
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || theme().muted_foreground),
+                ),
+        )
+}
+
+/// The keypad.
+fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = ROWS
+        .iter()
+        .map(|row| {
+            let keys: Vec<_> = row.iter().map(|key| key_button(calc, *key)).collect();
+            view().flex_row().gap(px(5.0)).children(keys)
+        })
+        .collect::<Vec<_>>();
+
+    let letters = LETTERS
+        .chunks(9)
+        .map(|chunk| {
+            let keys: Vec<_> = chunk
+                .iter()
+                .map(|letter| key_button(calc, Key::Letter(*letter)))
+                .collect();
+            view().flex_row().gap(px(5.0)).children(keys)
+        })
+        .collect::<Vec<_>>();
+
+    let press = move |key: Key| {
+        calc.update(|model| {
+            model.press(key);
+        });
+    };
+
+    view()
+        .flex_col()
+        // A definite width, so the wrap point is the keypad's real size: the wide
+        // `enter` key grows inside this, not the whole keypad.
+        .w(px(470.0))
+        .gap(px(5.0))
+        .children(rows)
+        .child(view().h(px(3.0)))
+        .children(letters)
+        .child(
+            view()
+                .flex_row()
+                .gap(px(5.0))
+                .mt(px(5.0))
+                .child(
+                    view()
+                        .focusable(false)
+                        .flex_1()
+                        .h(px(34.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.0))
+                        .bg(move || theme().primary)
+                        .active(|style| style.opacity(0.6))
+                        .on_press(move || press(Key::Enter))
+                        .child(
+                            text("enter")
+                                .text_size(px(14.0))
+                                .text_color(move || theme().primary_foreground),
+                        ),
+                )
+                .child(
+                    view()
+                        .focusable(false)
+                        .w(px(96.0))
+                        .h(px(34.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.0))
+                        .bg(move || theme().muted)
+                        .active(|style| style.opacity(0.6))
+                        .on_press(move || press(Key::Clear))
+                        .child(text("clear").text_size(px(12.0))),
+                ),
+        )
+}
+
+/// Under this width the keypad goes under the screen. It is the width at which the
+/// two side by side stop fitting: 430 (screen) + 12 (gap) + 470 (keypad) + 20 (page
+/// padding), rounded up.
+const NARROW: f32 = 940.0;
+
+/// The app.
+#[component]
+pub fn App() -> impl IntoElement {
+    let calc = signal(Calc::new());
+    // The window's own width. It has to be measured on a view that is the *window's*
+    // size: a content-sized view reports its children's width, which is the screen
+    // and keypad added up and therefore always "wide" — that is why the first attempt
+    // never switched.
+    let width = signal(1024.0_f32);
+    bind_keyboard(calc);
+
+    app_window().id("study-calc").content(move || {
+        view()
+            .w_full()
+            .h_full()
+            .p(px(10.0))
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .on_layout(move |bounds: &Bounds<Points>| {
+                let measured = bounds.size.width.0;
+                // The epsilon keeps the write from feeding its own layout pass.
+                if measured > 1.0 && (measured - width.get()).abs() > 0.5 {
+                    width.set(measured);
+                }
+            })
+            .child(
+                // A region, not an `if`: the content closure is built once, so the
+                // choice has to be re-made when the window moves.
+                when(
+                    move || width.get() >= NARROW,
+                    move || {
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .gap(px(12.0))
+                            .child(screen(calc))
+                            .child(keypad(calc))
+                    },
+                )
+                .otherwise(move || {
+                    // A phone, or a split pane: the keypad goes under the screen, and
+                    // the pair scrolls, because stacked they are taller than a phone.
+                    scroll().w_full().h_full().child(
+                        view()
+                            .w_full()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(screen(calc))
+                            .child(keypad(calc)),
+                    )
+                }),
+            )
+    })
+}

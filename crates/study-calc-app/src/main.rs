@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
 use study_calc_cas::{Answer, Cas, Command, Request};
-use study_calc_eval::{evaluate_input, evaluate_str};
+use study_calc_eval::{evaluate_input_in, evaluate_str, Variables};
 use study_calc_giac::Giac;
 use study_calc_value::{format, AngleUnit, Base, FloatMode, NumberMode, Settings};
 
@@ -208,6 +208,9 @@ fn run_cas(
 fn repl(settings: &Settings) -> ExitCode {
     let stdin = io::stdin();
     let mut failed = false;
+    // One store for the session, so `3 → x` is visible to the next line — which
+    // is what makes a scratchpad behave like the device's.
+    let mut variables = Variables::new();
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
             eprintln!("error: cannot read input");
@@ -217,7 +220,22 @@ fn repl(settings: &Settings) -> ExitCode {
         if line.is_empty() {
             continue;
         }
-        if !show(line, settings) {
+        // The device's own listing commands.
+        match line {
+            "vars" | "Vars" => {
+                let mut out = io::stdout().lock();
+                for row in variables.listing(settings) {
+                    let _ = writeln!(out, "{row}");
+                }
+                continue;
+            }
+            "clearVars" | "ClearVars" => {
+                variables.clear();
+                continue;
+            }
+            _ => {}
+        }
+        if !show_with(line, settings, &mut variables) {
             failed = true;
         }
     }
@@ -248,6 +266,44 @@ fn run_all(expressions: &[String], settings: &Settings) -> ExitCode {
 /// entry line go to it; without one they are unknown names, as on a CAS-less
 /// device.
 fn show(input: &str, settings: &Settings) -> bool {
+    let mut variables = Variables::new();
+    show_with(input, settings, &mut variables)
+}
+
+/// Evaluates one line against a live store, so a store and its variables work.
+fn show_with(input: &str, settings: &Settings, variables: &mut Variables) -> bool {
+    // A line that stores, or that is `SortD`, never reaches the algebra system:
+    // both are about the document's own variables.
+    if mentions_store(input) {
+        return match variables.evaluate(input, settings) {
+            Ok(value) => {
+                let _ = writeln!(io::stdout().lock(), "{}", format(&value, settings));
+                true
+            }
+            Err(error) => {
+                let _ = writeln!(io::stderr().lock(), "{error}");
+                false
+            }
+        };
+    }
+    show_expression(input, settings, variables)
+}
+
+/// Whether a line is a store or a `SortD`/`SortA` of a variable.
+fn mentions_store(input: &str) -> bool {
+    if input.contains('→') || input.contains(":=") {
+        return true;
+    }
+    let head = input.trim_start();
+    [
+        "SortD ", "SortA ", "sortD ", "sortA ", "SortD(", "SortA(", "sortD(", "sortA(",
+    ]
+    .iter()
+    .any(|prefix| head.starts_with(prefix))
+}
+
+/// Everything else, unchanged: the algebra system first, then the evaluator.
+fn show_expression(input: &str, settings: &Settings, variables: &Variables) -> bool {
     // A command's argument goes to the algebra system as written: `solve(x^2-4=0)`
     // has an `=` our entry grammar does not read.
     if let (Some((command, body)), Ok(mut system)) = (cas_entry(input), Giac::discover()) {
@@ -317,9 +373,8 @@ fn show(input: &str, settings: &Settings) -> bool {
         };
     }
     let answer = match Giac::discover() {
-        Ok(mut system) => {
-            evaluate_input(input, settings, &mut system).map_err(|error| error.to_string())
-        }
+        Ok(mut system) => evaluate_input_in(input, settings, &mut system, &variables.scope())
+            .map_err(|error| error.to_string()),
         // Without an algebra system the engine still answers arithmetic; the
         // CAS commands are unknown names, as they are on a CAS-less device.
         Err(_) => evaluate_str(input, settings).map_err(|error| error.to_string()),

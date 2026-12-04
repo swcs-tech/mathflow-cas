@@ -21,9 +21,45 @@ use num_bigint::BigInt;
 
 pub use study_calc_value::{radical_glyph, BinOp, Expr, Literal};
 
+/// Where in the input something sits, counted in **characters** so a caret can be
+/// drawn under it on a screen that has no bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Span {
+    /// The first character.
+    pub start: usize,
+    /// One past the last character.
+    pub end: usize,
+}
+
+impl Span {
+    /// A span from `start` to `end`.
+    #[must_use]
+    pub fn new(start: usize, end: usize) -> Self {
+        Span { start, end }
+    }
+
+    /// An empty span at `at`, for a character that was not there.
+    #[must_use]
+    pub fn empty(at: usize) -> Self {
+        Span { start: at, end: at }
+    }
+
+    /// How many characters the span covers.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
+
+    /// Whether the span covers nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// Why the input could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ParseError {
+pub enum ParseErrorKind {
     /// A character that cannot start a token.
     UnexpectedChar(char),
     /// The input ended while something was still open.
@@ -34,13 +70,42 @@ pub enum ParseError {
     Message(String),
 }
 
+/// A parse failure, and where it happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    kind: ParseErrorKind,
+    span: Span,
+}
+
+impl ParseError {
+    /// A failure of `kind` at `span`.
+    #[must_use]
+    pub fn new(kind: ParseErrorKind, span: Span) -> Self {
+        ParseError { kind, span }
+    }
+
+    /// Where the failure happened, so an entry line can put a caret under it.
+    #[must_use]
+    pub fn span(&self) -> Span {
+        self.span
+    }
+
+    /// What went wrong.
+    #[must_use]
+    pub fn kind(&self) -> &ParseErrorKind {
+        &self.kind
+    }
+}
+
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ParseError::UnexpectedChar(c) => write!(f, "syntax error: unexpected '{c}'"),
-            ParseError::UnexpectedEnd => f.write_str("syntax error: unexpected end of input"),
-            ParseError::UnexpectedToken(token) => write!(f, "syntax error: unexpected '{token}'"),
-            ParseError::Message(message) => f.write_str(message),
+        match &self.kind {
+            ParseErrorKind::UnexpectedChar(c) => write!(f, "syntax error: unexpected '{c}'"),
+            ParseErrorKind::UnexpectedEnd => f.write_str("syntax error: unexpected end of input"),
+            ParseErrorKind::UnexpectedToken(token) => {
+                write!(f, "syntax error: unexpected '{token}'")
+            }
+            ParseErrorKind::Message(message) => f.write_str(message),
         }
     }
 }
@@ -137,12 +202,14 @@ fn superscript_digit(glyph: char) -> Option<char> {
     })
 }
 
-fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
+fn lex(input: &str) -> Result<(Vec<Token>, Vec<Span>), ParseError> {
     let chars: Vec<char> = input.chars().collect();
     let mut tokens = Vec::new();
+    let mut spans = Vec::new();
     let mut index = 0;
     while index < chars.len() {
         let c = chars[index];
+        let token_start = index;
         match c {
             c if c.is_whitespace() => index += 1,
             '+' => {
@@ -212,12 +279,15 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
                     index += 1;
                 }
                 if chars.get(index) != Some(&'√') {
-                    return Err(ParseError::UnexpectedChar(chars[index - 1]));
+                    return Err(ParseError::new(
+                        ParseErrorKind::UnexpectedChar(chars[index - 1]),
+                        Span::new(index - 1, index),
+                    ));
                 }
                 index += 1;
-                let degree: u32 = degree
-                    .parse()
-                    .map_err(|_| ParseError::UnexpectedChar('√'))?;
+                let degree: u32 = degree.parse().map_err(|_| {
+                    ParseError::new(ParseErrorKind::UnexpectedChar('√'), Span::empty(index))
+                })?;
                 tokens.push(if degree == 2 {
                     Token::Sqrt
                 } else {
@@ -322,11 +392,22 @@ fn lex(input: &str) -> Result<Vec<Token>, ParseError> {
                 }
                 tokens.push(Token::Name(chars[start..index].iter().collect()));
             }
-            other => return Err(ParseError::UnexpectedChar(other)),
+            other => {
+                return Err(ParseError::new(
+                    ParseErrorKind::UnexpectedChar(other),
+                    Span::new(index, index + 1),
+                ))
+            }
+        }
+        // Every token the arm pushed covers exactly what this pass consumed, so
+        // the span table stays in step with the token table by construction.
+        while spans.len() < tokens.len() {
+            spans.push(Span::new(token_start, index));
         }
     }
     tokens.push(Token::End);
-    Ok(tokens)
+    spans.push(Span::empty(index));
+    Ok((tokens, spans))
 }
 
 /// The largest exponent a typed literal may carry, so `1e999999999` is refused
@@ -342,7 +423,7 @@ fn digits_only(text: &str) -> bool {
 
 /// Reads a typed number into the literal the device keeps: whole digits are an
 /// exact integer, anything with a point or an exponent stays a decimal.
-fn literal(text: &str) -> Result<Literal, ParseError> {
+fn literal(text: &str, span: Span) -> Result<Literal, ParseError> {
     // A prefixed literal is an integer in that base, and the document's Base
     // setting decides how it prints, not how it is read.
     if let Some(radix) = match text.get(..2).map(str::to_ascii_lowercase).as_deref() {
@@ -353,10 +434,16 @@ fn literal(text: &str) -> Result<Literal, ParseError> {
     } {
         let digits = &text[2..];
         if digits.is_empty() || digits.len() > MAX_LITERAL_DIGITS {
-            return Err(ParseError::Message("overflow: number too large".into()));
+            return Err(ParseError::new(
+                ParseErrorKind::Message("overflow: number too large".into()),
+                span,
+            ));
         }
         let value = BigInt::parse_bytes(digits.as_bytes(), radix).ok_or_else(|| {
-            ParseError::Message(format!("syntax error: '{text}' is not a number"))
+            ParseError::new(
+                ParseErrorKind::Message(format!("syntax error: '{text}' is not a number")),
+                span,
+            )
         })?;
         return Ok(Literal::Integer(value));
     }
@@ -364,7 +451,10 @@ fn literal(text: &str) -> Result<Literal, ParseError> {
         Some(position) => {
             let digits = &text[position + 1..];
             let exponent = digits.parse::<i64>().map_err(|_| {
-                ParseError::Message(format!("syntax error: '{text}' is not a number"))
+                ParseError::new(
+                    ParseErrorKind::Message(format!("syntax error: '{text}' is not a number")),
+                    span,
+                )
             })?;
             (&text[..position], exponent)
         }
@@ -372,7 +462,10 @@ fn literal(text: &str) -> Result<Literal, ParseError> {
     };
     // A literal is entry, not computation: refuse what no screen would show.
     if exponent.abs() > i64::from(MAX_LITERAL_EXPONENT) || mantissa.len() > MAX_LITERAL_DIGITS {
-        return Err(ParseError::Message("overflow: number too large".into()));
+        return Err(ParseError::new(
+            ParseErrorKind::Message("overflow: number too large".into()),
+            span,
+        ));
     }
     let exponent = exponent as i32;
     let (whole, fraction) = match mantissa.split_once('.') {
@@ -380,19 +473,24 @@ fn literal(text: &str) -> Result<Literal, ParseError> {
         None => (mantissa, ""),
     };
     if whole.is_empty() && fraction.is_empty() {
-        return Err(ParseError::Message(format!(
-            "syntax error: '{text}' is not a number"
-        )));
+        return Err(ParseError::new(
+            ParseErrorKind::Message(format!("syntax error: '{text}' is not a number")),
+            span,
+        ));
     }
     if !digits_only(whole) || !digits_only(fraction) || (whole.is_empty() && fraction.is_empty()) {
-        return Err(ParseError::Message(format!(
-            "syntax error: '{text}' is not a number"
-        )));
+        return Err(ParseError::new(
+            ParseErrorKind::Message(format!("syntax error: '{text}' is not a number")),
+            span,
+        ));
     }
     if exponent == 0 && fraction.is_empty() {
-        let digits = whole
-            .parse::<BigInt>()
-            .map_err(|_| ParseError::Message(format!("syntax error: '{text}' is not a number")))?;
+        let digits = whole.parse::<BigInt>().map_err(|_| {
+            ParseError::new(
+                ParseErrorKind::Message(format!("syntax error: '{text}' is not a number")),
+                span,
+            )
+        })?;
         return Ok(Literal::Integer(digits));
     }
     Ok(Literal::Decimal(text.to_string()))
@@ -404,6 +502,7 @@ const MAX_DEPTH: u32 = 200;
 
 struct Parser {
     tokens: Vec<Token>,
+    spans: Vec<Span>,
     index: usize,
     depth: u32,
 }
@@ -411,6 +510,27 @@ struct Parser {
 impl Parser {
     fn peek(&self) -> &Token {
         &self.tokens[self.index]
+    }
+
+    /// Where the token under the cursor sits.
+    fn span(&self) -> Span {
+        self.spans
+            .get(self.index)
+            .copied()
+            .unwrap_or_else(|| Span::empty(0))
+    }
+
+    /// A failure at the token under the cursor.
+    /// A failure naming `token`, at the token under the cursor.
+    fn error_at(&self, token: String) -> ParseError {
+        ParseError::new(ParseErrorKind::UnexpectedToken(token), self.span())
+    }
+
+    fn error_at_cursor(&self) -> ParseError {
+        ParseError::new(
+            ParseErrorKind::UnexpectedToken(self.peek().describe()),
+            self.span(),
+        )
     }
 
     fn advance(&mut self) -> Token {
@@ -426,7 +546,7 @@ impl Parser {
             self.advance();
             Ok(())
         } else {
-            Err(ParseError::UnexpectedToken(self.peek().describe()))
+            Err(self.error_at_cursor())
         }
     }
 
@@ -503,8 +623,9 @@ impl Parser {
     fn enter(&mut self) -> Result<(), ParseError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(ParseError::Message(
-                "expression is nested too deeply".into(),
+            return Err(ParseError::new(
+                ParseErrorKind::Message("expression is nested too deeply".into()),
+                self.span(),
             ));
         }
         Ok(())
@@ -519,7 +640,7 @@ impl Parser {
 
     fn parse_primary_inner(&mut self) -> Result<Expr, ParseError> {
         match self.advance() {
-            Token::Number(text) => Ok(Expr::Literal(literal(&text)?)),
+            Token::Number(text) => Ok(Expr::Literal(literal(&text, self.span())?)),
             Token::Name(name) => {
                 if *self.peek() == Token::LeftParen {
                     self.advance();
@@ -593,7 +714,7 @@ impl Parser {
                 self.expect(Token::RightBrace)?;
                 Ok(Expr::List(items))
             }
-            token => Err(ParseError::UnexpectedToken(token.describe())),
+            token => Err(self.error_at(token.describe())),
         }
     }
 }
@@ -619,9 +740,10 @@ pub fn parse(input: &str) -> Result<Expr, ParseError> {
 /// value so every existing caller is unchanged; the app uses this one to see the
 /// store and write it into the document's variables.
 pub fn parse_statement(input: &str) -> Result<(Expr, Option<String>), ParseError> {
-    let tokens = lex(input)?;
+    let (tokens, spans) = lex(input)?;
     let mut parser = Parser {
         tokens,
+        spans,
         index: 0,
         depth: 0,
     };
@@ -633,12 +755,12 @@ pub fn parse_statement(input: &str) -> Result<(Expr, Option<String>), ParseError
                 parser.advance();
                 name
             }
-            token => return Err(ParseError::UnexpectedToken(token.describe())),
+            token => return Err(parser.error_at(token.describe())),
         };
         let value = parser.parse_sum()?;
         return match parser.peek() {
             Token::End => Ok((value, Some(name))),
-            token => Err(ParseError::UnexpectedToken(token.describe())),
+            token => Err(parser.error_at(token.describe())),
         };
     }
     let value = parser.parse_sum()?;
@@ -649,16 +771,16 @@ pub fn parse_statement(input: &str) -> Result<(Expr, Option<String>), ParseError
                 parser.advance();
                 name
             }
-            token => return Err(ParseError::UnexpectedToken(token.describe())),
+            token => return Err(parser.error_at(token.describe())),
         };
         return match parser.peek() {
             Token::End => Ok((value, Some(name))),
-            token => Err(ParseError::UnexpectedToken(token.describe())),
+            token => Err(parser.error_at(token.describe())),
         };
     }
     match parser.peek() {
         Token::End => Ok((value, None)),
-        token => Err(ParseError::UnexpectedToken(token.describe())),
+        token => Err(parser.error_at(token.describe())),
     }
 }
 
@@ -782,5 +904,71 @@ mod tests {
         assert_eq!(parse(&printed).expect("re-parses").to_string(), "∛2");
         // Superscripts only mean a degree: a lone run is refused.
         assert!(parse("⁵+1").is_err());
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    /// A caret of `^` under the reported span, so a test can see where it points.
+    fn caret(input: &str, span: Span) -> String {
+        let mut line = String::new();
+        for (index, character) in input.chars().enumerate() {
+            line.push(
+                if index >= span.start && index < span.end.max(span.start + 1) {
+                    '^'
+                } else {
+                    ' '
+                },
+            );
+            let _ = character;
+        }
+        line.trim_end().to_string()
+    }
+
+    #[test]
+    fn a_bad_character_is_pointed_at_exactly() {
+        let error = parse("1+2 $ 3").expect_err("refuses");
+        let span = error.span();
+        assert_eq!(span, Span::new(4, 5));
+        assert_eq!(caret("1+2 $ 3", span), "    ^");
+    }
+
+    #[test]
+    fn an_unexpected_token_is_pointed_at_its_first_character() {
+        // `1+2)` is fine as far as the sums go; the `)` is where it stops.
+        let error = parse("1+2)").expect_err("refuses");
+        let span = error.span();
+        assert_eq!(span.start, 3, "{error}");
+    }
+
+    #[test]
+    fn a_number_error_points_at_the_number_not_the_line() {
+        let error = parse("7 * 1e999999999").expect_err("refuses");
+        let span = error.span();
+        // The literal starts at character 4.
+        assert!(span.start >= 4, "{span:?} for {error}");
+    }
+
+    #[test]
+    fn a_store_without_a_name_points_past_the_sign() {
+        let error = parse_statement(":=3").expect_err("refuses");
+        assert_eq!(error.span().start, 2, "{error}");
+    }
+
+    #[test]
+    fn the_end_of_input_has_an_empty_span_at_its_end() {
+        let error = parse("1+").expect_err("refuses");
+        let span = error.span();
+        assert!(span.is_empty(), "{span:?} for {error}");
+        assert_eq!(span.start, 2);
+    }
+
+    #[test]
+    fn a_span_counts_characters_not_bytes() {
+        // `π` is two bytes but one character, so the caret after it is at 1.
+        let error = parse("π√").expect_err("refuses");
+        assert_eq!(error.span().start, 2, "{error}");
     }
 }

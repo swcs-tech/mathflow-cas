@@ -47,6 +47,10 @@ pub enum Key {
     Negative,
     /// `EE`, the two-digit exponent of a literal.
     Ee,
+    /// `eˣ`, the exponential template.
+    Exp,
+    /// `10ˣ`, the power-of-ten template.
+    TenPower,
 
     // ---- Operations ------------------------------------------------------
     /// `+`.
@@ -90,15 +94,35 @@ pub enum Key {
     Enter,
 
     // ---- Command keys ----------------------------------------------------
-    /// `Esc`.
+    /// `Esc`, whose blue legend is undo.
     Escape,
+    /// The document-save key, which the device prints `save` above.
+    Save,
+    /// The touchpad's centre, which clicks.
+    Center,
+    /// `π`, a key of its own in the letter block.
+    Pi,
+    /// `?!`, the help/wizard menu.
+    Question,
+    /// The units and conversions key.
+    Units,
+    /// The space bar, which the device prints as an underscore bracket.
+    Space,
+    /// The template/brackets key, next to the catalog.
+    Templates,
     /// `Tab`, which moves between the app's fields.
     Tab,
-    /// `Del`, which deletes forward.
+    /// `Del`, which deletes forward; its blue legend is `clear`.
     Delete,
-    /// `Backspace`-like clear: the device's own clear, which clears the entry.
+    /// `Clear`, which empties the entry line.
+    ///
+    /// The blue legend of `del` rather than a key of its own, so it is not part of
+    /// [`Key::ALL`].
     Clear,
     /// `Home`, the app switcher.
+    ///
+    /// Not on a CX II — its legends are on `doc` and `menu` — so it stays in the
+    /// model for the older handhelds and is not part of [`Key::ALL`].
     Home,
     /// `Menu`, the app's own menu.
     Menu,
@@ -119,6 +143,11 @@ pub enum Key {
 
     // ---- Modifiers -------------------------------------------------------
     /// `2nd`, the blue legend.
+    ///
+    /// A **CX** key, not a CX II one: this model's handheld reaches the blue
+    /// legends with `ctrl`, and the photograph shows no `2nd` key. It stays in the
+    /// model because the state machine is written around a latched blue modifier,
+    /// and it is not part of [`Key::ALL`].
     Second,
     /// `Ctrl`, the green legend.
     Control,
@@ -129,8 +158,17 @@ pub enum Key {
 }
 
 impl Key {
-    /// Every key the matrix has, in layout order. Used by the completeness test
-    /// that no two keys share a position.
+    /// Every **physical** key the CX II CAS has, in layout order.
+    ///
+    /// The shell's pad layout is checked against this list, so a key the device
+    /// has can never be missing from the app. Legends that are reachable only
+    /// with `2nd`/`ctrl` (the scratchpad icon, the `off` label) are not here: they
+    /// are not keys of their own.
+    ///
+    /// Four variants are deliberately absent: `Minus` is an alias of
+    /// [`Key::MinusOperator`]; `Second`, `Clear` and `Home` are not keys of a CX II
+    /// (the blue legends are `ctrl`'s, `clear` is `del`'s legend, and `home` is not
+    /// on the model at all); and `Apps` is older than this keypad.
     pub const ALL: &'static [Key] = &[
         Key::Num0,
         Key::Num1,
@@ -145,8 +183,9 @@ impl Key {
         Key::Decimal,
         Key::Negative,
         Key::Ee,
+        Key::Exp,
+        Key::TenPower,
         Key::Plus,
-        Key::Minus,
         Key::Multiply,
         Key::Divide,
         Key::Equals,
@@ -162,18 +201,20 @@ impl Key {
         Key::Right,
         Key::Enter,
         Key::Escape,
+        Key::Save,
+        Key::Center,
+        Key::Pi,
+        Key::Question,
+        Key::Units,
+        Key::Space,
+        Key::Templates,
         Key::Tab,
         Key::Delete,
-        Key::Clear,
-        Key::Home,
         Key::Menu,
         Key::Catalog,
         Key::Var,
         Key::Trig,
         Key::Doc,
-        Key::Apps,
-        Key::Scratchpad,
-        Key::Second,
         Key::Control,
         Key::Shift,
         Key::On,
@@ -184,73 +225,6 @@ impl Key {
     #[must_use]
     pub fn is_modifier(self) -> bool {
         matches!(self, Key::Second | Key::Control | Key::Shift | Key::On)
-    }
-
-    /// Where the key sits on the handheld: `(row, column)`, measured from the
-    /// top-left of the key area.
-    ///
-    /// `None` for a letter, which has no key of its own on a CX II — letters come
-    /// from the character palette. The coordinates are the one part of this table
-    /// that a capture session should confirm.
-    #[must_use]
-    pub fn position(self) -> Option<(u8, u8)> {
-        let position = match self {
-            // Touchpad row.
-            Key::Up => (0, 2),
-            Key::Left => (1, 1),
-            Key::Right => (1, 3),
-            Key::Down => (1, 2),
-            // Modifiers and command keys across the touchpad band.
-            Key::Second => (0, 0),
-            Key::Control => (0, 1),
-            Key::Shift => (0, 4),
-            // Function column, right of the number pad.
-            Key::Square => (2, 5),
-            Key::Power => (3, 5),
-            Key::LeftParen => (4, 5),
-            Key::RightParen => (5, 5),
-            Key::Comma => (5, 6),
-            // Number pad: 7 8 9, then 4 5 6, 1 2 3, 0 . EE.
-            Key::Num7 => (2, 0),
-            Key::Num8 => (2, 1),
-            Key::Num9 => (2, 2),
-            Key::Num4 => (3, 0),
-            Key::Num5 => (3, 1),
-            Key::Num6 => (3, 2),
-            Key::Num1 => (4, 0),
-            Key::Num2 => (4, 1),
-            Key::Num3 => (4, 2),
-            Key::Num0 => (5, 0),
-            Key::Decimal => (5, 1),
-            Key::Ee => (5, 2),
-            // Operators.
-            Key::Divide => (2, 3),
-            Key::Multiply => (2, 4),
-            Key::MinusOperator => (3, 3),
-            Key::Plus => (3, 4),
-            Key::Negative => (4, 3),
-            Key::Equals => (4, 4),
-            // Command keys under the pad.
-            Key::Escape => (6, 0),
-            Key::Menu => (6, 1),
-            Key::Catalog => (6, 2),
-            Key::Clear => (6, 3),
-            Key::Delete => (6, 4),
-            Key::Enter => (6, 5),
-            Key::Tab => (7, 0),
-            Key::Home => (7, 1),
-            Key::Var => (7, 2),
-            Key::Trig => (7, 3),
-            Key::Doc => (7, 4),
-            Key::Apps => (7, 5),
-            Key::Scratchpad => (7, 6),
-            // `on` is a separate key on the handheld and its exact row is not
-            // recorded here; better no coordinate than a wrong one.
-            Key::On => return None,
-            // `-` is the same physical key as the operator; a letter has no key.
-            Key::Minus | Key::Letter(_) => return None,
-        };
-        Some(position)
     }
 
     /// The glyph the keypad prints on the key, without a modifier held.
@@ -270,6 +244,8 @@ impl Key {
             Key::Decimal => ".",
             Key::Negative => "(−)",
             Key::Ee => "EE",
+            Key::Exp => "eˣ",
+            Key::TenPower => "10ˣ",
             Key::Plus => "+",
             Key::Minus | Key::MinusOperator => "−",
             Key::Multiply => "×",
@@ -286,6 +262,13 @@ impl Key {
             Key::Right => "▶",
             Key::Enter => "enter",
             Key::Escape => "esc",
+            Key::Save => "save",
+            Key::Center => "◉",
+            Key::Pi => "π",
+            Key::Question => "?!",
+            Key::Units => "unit",
+            Key::Space => "␣",
+            Key::Templates => "{ }",
             Key::Tab => "tab",
             Key::Delete => "del",
             Key::Clear => "clear",
