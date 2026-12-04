@@ -1,7 +1,7 @@
 //! Keypad behaviour, and the one invariant that keeps it honest: every line the
 //! keypad can type must be readable by the parser.
 
-use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Screen, State, Template};
+use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Prompt, Screen, State, Template};
 
 /// Types a sequence and returns the line.
 fn type_keys(keys: &[Key]) -> String {
@@ -69,9 +69,85 @@ fn second_changes_what_a_key_means() {
 
 #[test]
 fn ctrl_changes_what_a_key_means() {
-    // `ctrl` + `(` is a list brace.
-    assert_eq!(type_keys(&[Key::Control, Key::LeftParen]), "{");
-    assert_eq!(type_keys(&[Key::Control, Key::RightParen]), "}");
+    // The blue legend over `(` is `[ ]`, so `ctrl` turns the parens into matrix
+    // brackets — measured from the photograph, and the old test had this wrong.
+    assert_eq!(type_keys(&[Key::Control, Key::LeftParen]), "[");
+    assert_eq!(type_keys(&[Key::Control, Key::RightParen]), "]");
+}
+
+#[test]
+fn every_blue_legend_that_types_something_does_type_it() {
+    // The legends the pad prints, and the text or template each one inserts. This
+    // is what stops a legend from being a promise the app cannot keep.
+    for (keys, expected) in [
+        (vec![Key::Control, Key::Exp], "ln("),
+        (vec![Key::Control, Key::TenPower], "log("),
+        (vec![Key::Control, Key::Square], "√()"),
+        (vec![Key::Control, Key::Power], "√()"),
+        (vec![Key::Control, Key::LeftParen], "["),
+        (vec![Key::Control, Key::RightParen], "]"),
+        (vec![Key::Control, Key::Var], "→"),
+    ] {
+        assert_eq!(type_keys(&keys), expected, "{keys:?}");
+    }
+    // `ctrl` + `del` is the blue `clear`, which empties the line.
+    let mut keypad = State::new();
+    for key in [Key::Num1, Key::Num2] {
+        keypad.press(key);
+    }
+    keypad.press(Key::Control);
+    keypad.press(Key::Delete);
+    assert_eq!(keypad.line(), "");
+}
+
+#[test]
+fn a_prompted_menu_offers_choices_and_every_one_parses() {
+    // The invariant worth pinning: a menu may only offer what the grammar can
+    // read. A prompt with nothing to offer is a gap, and it is not wired to a key.
+    for (prompt, key) in [
+        (Prompt::Constants, Key::Templates),
+        (Prompt::Answer, Key::Negative),
+        (Prompt::Base, Key::Catalog),
+        (Prompt::Units, Key::Trig),
+        (Prompt::Fraction, Key::Divide),
+    ] {
+        let action = study_calc_keypad::action(
+            key,
+            Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            study_calc_keypad::Context::empty(),
+        );
+        assert_eq!(action, Action::Prompt(prompt), "{key:?}");
+        assert!(!prompt.choices().is_empty(), "{prompt:?} offers nothing");
+        for choice in prompt.choices() {
+            // A choice is tried as a whole entry, around a value, and as a
+            // template — every way a menu entry can land in the line.
+            let filled = choice.replace('‸', "1");
+            let alone = study_calc_parse::parse(&filled).is_ok();
+            let around = study_calc_parse::parse(&format!("1{choice}2")).is_ok()
+                || study_calc_parse::parse(&format!("1{filled}")).is_ok();
+            assert!(
+                alone || around,
+                "{prompt:?} offers {choice:?}, which does not parse"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_answer_variable_round_trips_through_a_prompt() {
+    // `ctrl` + `(−)` offers `ans`, which the app binds before a line runs.
+    let action = {
+        let mut keypad = State::new();
+        keypad.press(Key::Control);
+        keypad.press(Key::Negative)
+    };
+    let Action::Prompt(prompt) = action else {
+        panic!("ctrl+(-) should ask for a choice, got {action:?}");
+    };
+    assert_eq!(prompt.choices(), ["ans"]);
 }
 
 #[test]

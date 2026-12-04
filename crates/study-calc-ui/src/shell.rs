@@ -40,9 +40,15 @@ const LEGEND_BLUE: u32 = 0x5bb4e5;
 const CAP_W: f32 = 62.0;
 const CAP_H: f32 = 32.0;
 const GAP: f32 = 7.0;
-const LETTER_W: f32 = 35.0;
+/// A letter cap, sized so seven of them and their gaps make the same width as the
+/// number block — which is what the photograph shows, and what stops the letters'
+/// last column from running past the pad's edge.
+const LETTER_W: f32 = (PAD_W - LETTER_GAP * 6.0) / 7.0;
+
 const LETTER_H: f32 = 30.0;
-const LETTER_GAP: f32 = 2.5;
+/// The letter block's gap, tighter than the number block's so seven columns fit the
+/// same width the number block's five do.
+const LETTER_GAP: f32 = 3.0;
 
 /// Every cap on the pad is this wide, so the bands line up.
 const PAD_W: f32 = CAP_W * 5.0 + GAP * 4.0;
@@ -93,7 +99,9 @@ fn cap_tinted(
         .flex_col()
         .w(px(width))
         .items_center()
-        .justify_end()
+        // The wrapper only draws: a touch on the legend's row belongs to the cap
+        // beneath it, not to a column that has nothing to press.
+        .pointer_events(PointerEvents::BoxNone)
         .child(second_legend(key, width))
         .child(
             view()
@@ -370,6 +378,7 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 )
             }
             Pane::Settings => format!("{base}   settings"),
+            Pane::Prompt(prompt) => format!("{base}   {}", prompt.title().to_lowercase()),
             Pane::Graphs => match model.graph().curve.as_ref() {
                 Some(expression) => {
                     format!("{expression}   {}", window_label(model.graph().window))
@@ -446,6 +455,16 @@ fn screen(calc: Signal<Calc>) -> AnyElement {
             when(
                 move || calc.get().pane() == Pane::Settings,
                 move || settings_pane(calc),
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || matches!(calc.get().pane(), Pane::Prompt(_)),
+                move || match calc.get().pane() {
+                    Pane::Prompt(prompt) => prompt_pane(calc, prompt).into_element(),
+                    _ => view().into_element(),
+                },
             )
             .otherwise(view),
         )
@@ -654,6 +673,81 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 // `dynamic`, not `children`: the filter changes long after this is
                 // built, and a plain `children` would freeze the first list.
                 .child(dynamic(rows)),
+        )
+}
+
+/// A symbol menu: the entries a key offered, one press to pick.
+///
+/// The list comes from [`Prompt::choices`](study_calc_keypad::Prompt::choices), so a
+/// menu can only ever offer what the grammar can read.
+fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl IntoElement + use<> {
+    let rows = move || {
+        let highlighted = calc.get().prompt_pick();
+        prompt
+            .choices()
+            .iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                let chosen = index == highlighted;
+                view()
+                    .focusable(false)
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .bg(move || {
+                        if chosen {
+                            theme().primary
+                        } else {
+                            theme().muted
+                        }
+                    })
+                    .active(|style| style.opacity(0.7))
+                    .on_press(move || {
+                        // The pad's `enter` is what commits a choice, so a click
+                        // goes through the same key the device would use.
+                        calc.update(|model| {
+                            model.set_prompt_pick(index);
+                            model.press(Key::Enter);
+                        });
+                    })
+                    .child(text(*choice).text_size(px(15.0)).text_color(move || {
+                        if chosen {
+                            theme().primary_foreground
+                        } else {
+                            theme().foreground
+                        }
+                    }))
+                    .into_element()
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view()
+                .px(px(10.0))
+                .py(px(6.0))
+                .child(text(prompt.title()).text_size(px(13.0))),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view()
+                .flex_col()
+                .gap(px(4.0))
+                .p(px(10.0))
+                .child(dynamic(rows)),
+        )
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text("enter inserts the highlight; esc leaves")
+                    .text_size(px(11.0))
+                    .text_color(move || theme().muted_foreground),
+            ),
         )
 }
 

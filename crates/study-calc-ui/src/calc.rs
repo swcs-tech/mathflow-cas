@@ -26,8 +26,8 @@ use study_calc_cas::Cas;
 use study_calc_eval::Variables;
 
 use crate::graph::{Analysis, Graph};
-use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Screen, State};
-use study_calc_value::{format, NumberMode, Settings};
+use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Prompt, Screen, State};
+use study_calc_value::{format, Number, NumberMode, Settings};
 
 /// One completed line: what was typed, and what came back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +61,8 @@ pub enum Pane {
     Catalog,
     /// The document's settings.
     Settings,
+    /// A symbol menu a key asked for, waiting for a choice.
+    Prompt(Prompt),
     /// A screen a command key opened, which v1 does not implement yet.
     NotBuilt(Screen),
 }
@@ -89,6 +91,10 @@ pub struct Calc {
     catalog_search: String,
     /// The entry the keyboard would insert from the catalog.
     catalog_pick: Option<String>,
+    /// The last answer, which is what `ans` names.
+    answer: Option<Number>,
+    /// Which entry of the open symbol menu is highlighted.
+    prompt_pick: usize,
 }
 
 impl std::fmt::Debug for Calc {
@@ -113,6 +119,8 @@ impl PartialEq for Calc {
             && self.graph == other.graph
             && self.catalog_search == other.catalog_search
             && self.catalog_pick == other.catalog_pick
+            && self.answer == other.answer
+            && self.prompt_pick == other.prompt_pick
             && self.analysis == other.analysis
             && self.scroll == other.scroll
     }
@@ -148,6 +156,8 @@ impl Calc {
             graph: Graph::new(),
             catalog_search: String::new(),
             catalog_pick: None,
+            answer: None,
+            prompt_pick: 0,
             analysis: None,
             keypad: State::new(),
             history: Vec::new(),
@@ -156,6 +166,18 @@ impl Calc {
             pane: Pane::Scratchpad,
             scroll: 0,
         }
+    }
+
+    /// Which entry of the open symbol menu is highlighted.
+    #[must_use]
+    pub fn prompt_pick(&self) -> usize {
+        self.prompt_pick
+    }
+
+    /// Highlights an entry of the open symbol menu, which is what a click does
+    /// before pressing `enter`.
+    pub fn set_prompt_pick(&mut self, index: usize) {
+        self.prompt_pick = index;
     }
 
     /// The document settings the answers are formatted under.
@@ -343,6 +365,36 @@ impl Calc {
     /// The keypad decides what the key means; this decides what the *action* means,
     /// which is the split that keeps key behaviour testable without a window.
     pub fn press(&mut self, key: Key) -> Action {
+        // A symbol menu is a picker too: the pad chooses, `enter` inserts the
+        // highlighted entry and `esc` leaves without typing anything.
+        if let Pane::Prompt(prompt) = self.pane {
+            return match key {
+                Key::Enter => {
+                    self.pane = Pane::Scratchpad;
+                    let choice = prompt
+                        .choices()
+                        .get(self.prompt_pick)
+                        .copied()
+                        .unwrap_or_default();
+                    self.keypad.apply(&Action::Insert(choice.to_string()));
+                    Action::Insert(choice.to_string())
+                }
+                Key::Escape => {
+                    self.pane = Pane::Scratchpad;
+                    Action::Ignored
+                }
+                Key::Up => {
+                    self.prompt_pick = self.prompt_pick.saturating_sub(1);
+                    Action::Ignored
+                }
+                Key::Down => {
+                    let last = prompt.choices().len().saturating_sub(1);
+                    self.prompt_pick = (self.prompt_pick + 1).min(last);
+                    Action::Ignored
+                }
+                _ => Action::Ignored,
+            };
+        }
         // The variables screen is a picker: a letter takes that variable back to
         // the entry line and leaves, which is what the device's `var` screen does.
         if self.pane == Pane::Variables {
@@ -458,6 +510,10 @@ impl Calc {
         let action = self.keypad.press(key);
         match &action {
             Action::Evaluate => self.evaluate(),
+            Action::Prompt(prompt) => {
+                self.pane = Pane::Prompt(*prompt);
+                self.prompt_pick = 0;
+            }
             Action::Open(screen) => {
                 self.pane = match screen {
                     Screen::Variables => Pane::Variables,
@@ -512,6 +568,12 @@ impl Calc {
         // The same evaluator the CLI uses, with the algebra system on hand when one
         // is installed: a calculus sign typed in the app must mean what it means at
         // the command line.
+        //
+        // `ans` is the device's own last-answer variable, so it is bound before the
+        // line runs rather than special-cased in the grammar.
+        if let Some(answer) = &self.answer {
+            self.variables.set("ans", answer.clone());
+        }
         let answer = match self.cas.as_ref() {
             Some(cas) => self
                 .variables
@@ -519,11 +581,14 @@ impl Calc {
             None => self.variables.evaluate(&input, &settings),
         };
         let row = match answer {
-            Ok(value) => Row {
-                input,
-                output: format(&value, &settings),
-                failed: false,
-            },
+            Ok(value) => {
+                self.answer = Some(value.clone());
+                Row {
+                    input,
+                    output: format(&value, &settings),
+                    failed: false,
+                }
+            }
             Err(error) => Row {
                 input,
                 output: error.to_string(),

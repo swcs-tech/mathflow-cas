@@ -577,6 +577,9 @@ fn constant(name: &str, settings: &Settings) -> Result<Number, EvalError> {
             NumberMode::Approximate => Number::approx(std::f64::consts::PI),
             NumberMode::Auto | NumberMode::Exact => Number::symbolic(Expr::pi()),
         }),
+        // The `∞β°` key's own constant. Symbolic like `π`, so Auto and Exact print
+        // the glyph the key carries rather than a decimal it does not have.
+        "∞" => Ok(Number::symbolic(Expr::Name("∞".to_string()))),
         "e" => Ok(match settings.mode {
             NumberMode::Approximate => Number::approx(std::f64::consts::E),
             NumberMode::Auto | NumberMode::Exact => Number::symbolic(Expr::Name("e".to_string())),

@@ -216,3 +216,39 @@ mod tests {
         assert_eq!(ARROW, "→");
     }
 }
+
+#[cfg(test)]
+mod hit_testing {
+    //! A pad key must not swallow the keyboard.
+    //!
+    //! Measured bug, 2026-12-04: after the blue second legends were added, each cap
+    //! became a column of two children (the legend, then the cap) and the wrapper
+    //! around them took the pointer press. Clicking any pad key then left the
+    //! *wrapper* holding the mouse, the window's keyboard focus went with it, and
+    //! every later keystroke — arrows, Backspace, digits — was dropped. Painting
+    //! must never change what is clickable, so the wrapper is
+    //! `PointerEvents::BoxNone` and this test pins the shape of that repair.
+
+    /// The shell's source, so a shape regression fails a test instead of a user.
+    const SHELL: &str = include_str!("shell.rs");
+
+    #[test]
+    fn a_key_wrapper_does_not_take_the_press() {
+        // The wrapper draws the legend and nothing else, so it must be transparent
+        // to the pointer — otherwise the click lands on it and the keyboard focus
+        // goes with it, which is the bug this test exists for.
+        assert!(
+            SHELL.contains("PointerEvents::BoxNone"),
+            "the cap wrapper must be transparent to the pointer, or clicking a pad \
+             key kills the keyboard"
+        );
+    }
+
+    #[test]
+    fn every_pad_key_is_a_press_target_somewhere() {
+        // The other half: the cap itself must still be pressable, or the pad would
+        // be a picture.
+        assert!(SHELL.contains(".on_press(move || {"));
+        assert!(SHELL.contains("model.press(key)"));
+    }
+}

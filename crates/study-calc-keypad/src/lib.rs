@@ -40,5 +40,5 @@ pub mod state;
 
 pub use key::Key;
 pub use state::{
-    action, Action, Context, Delete, Mode, Modifiers, Motion, Screen, State, Template,
+    action, Action, Context, Delete, Mode, Modifiers, Motion, Prompt, Screen, State, Template,
 };

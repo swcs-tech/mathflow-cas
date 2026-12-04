@@ -67,6 +67,10 @@ pub enum Action {
     Clear,
     /// Open a screen.
     Open(Screen),
+    /// Ask the caller to pick one of these strings and insert it. The keypad does
+    /// not choose: a symbol menu is a list of glyphs, and which one is right is the
+    /// user's decision.
+    Prompt(Prompt),
     /// Load a modifier legend, or unload it.
     Latch(Modifiers),
     /// A key that has no action in this mode.
@@ -99,6 +103,8 @@ pub enum Template {
     TenPower,
     /// `e^`, the exponential.
     Exp,
+    /// `ⁿ√()`, the nth root with the degree in the notch.
+    NthRoot,
 }
 
 impl Template {
@@ -117,6 +123,75 @@ impl Template {
             Template::Absolute => "|‸|",
             Template::TenPower => "10^‸",
             Template::Exp => "e^‸",
+            // The degree comes first, which is the order the glyph is printed in.
+            Template::NthRoot => "‸√()",
+        }
+    }
+}
+
+/// A symbol menu a key asks the caller to choose from.
+///
+/// The device puts these behind keys: `=` with `ctrl` offers its relations, `?`
+/// its wizards, `∞β°` the constants, and so on. The keypad returns the menu and the
+/// app does the choosing, so nothing here depends on a screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// The relation signs above `=`: `≠`, `≤`, `≥`.
+    ///
+    /// Offered as a prompt type but **not** wired to a key yet: `study-calc-parse`
+    /// has no relation operator, so a menu would insert a syntax error. The gap is
+    /// named on the key instead of pretended away.
+    Relation,
+    /// The base conversions above `catalog`.
+    Base,
+    /// The unit families above `?`.
+    Units,
+    /// The constants above the templates key: `∞`, `π`, `e`.
+    Constants,
+    /// The string literal above `×`.
+    String,
+    /// The fraction template above `÷`.
+    Fraction,
+    /// The answer-variable sign above `(−)`.
+    Answer,
+}
+
+impl Prompt {
+    /// The prompt's title, as the strip over a menu prints it.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Prompt::Relation => "Relation",
+            Prompt::Base => "Base",
+            Prompt::Units => "Units",
+            Prompt::Constants => "Constants",
+            Prompt::String => "String",
+            Prompt::Fraction => "Fraction",
+            Prompt::Answer => "Answer",
+        }
+    }
+
+    /// What the prompt offers, in the device's order.
+    ///
+    /// Only what the entry grammar reads: `≠` and friends are **not** here because
+    /// `study-calc-parse` refuses them, and offering a sign the parser cannot read
+    /// would put an error in the line from a menu that said it was fine.
+    #[must_use]
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            // Every entry here must be readable by the grammar, which is the
+            // invariant the tests pin. There is no relation operator yet, so this
+            // menu has nothing it can offer.
+            Prompt::Relation => &[],
+            Prompt::Base => &["0b", "0o", "0h"],
+            Prompt::Units => &["_m", "_s", "_kg"],
+            Prompt::Constants => &["∞", "π", "e"],
+            // No string literal in the grammar either, for the same reason.
+            Prompt::String => &[],
+            // The template, not a bare `/`: a lone slash is a syntax error, which
+            // is what the legend's `▫/▫` stands for.
+            Prompt::Fraction => &["‸/‸"],
+            Prompt::Answer => &["ans"],
         }
     }
 }
@@ -258,14 +333,32 @@ fn action_for(key: Key, modifiers: Modifiers, context: Context) -> Action {
         };
     }
     if modifiers.control {
+        // The CX II's blue legends are `ctrl`'s. This arm is that table, key for
+        // key — see `Key::second_legend` for the labels it answers.
         return match key {
-            // The CX II's blue legends are `ctrl`'s, and `sto→` is the one over
-            // `var` — which is how a store is typed on the handheld this app
-            // models.
+            // Function column.
+            Key::Equals => Action::NotModelled("ctrl+=: relation signs need a relation operator"),
+            Key::Trig => Action::Prompt(Prompt::Units),
+            Key::Power => Action::Template(Template::NthRoot),
+            Key::Square => Action::Template(Template::SquareRoot),
+            Key::Exp => Action::Insert("ln(".into()),
+            Key::TenPower => Action::Insert("log(".into()),
+            Key::LeftParen => Action::InsertGlyph('['),
+            Key::RightParen => Action::InsertGlyph(']'),
+            // Operation column.
+            Key::Catalog => Action::Prompt(Prompt::Base),
+            Key::Templates => Action::Prompt(Prompt::Constants),
+            Key::Multiply => Action::NotModelled("ctrl+×: string literals need a text type"),
+            Key::Divide => Action::Prompt(Prompt::Fraction),
+            Key::Plus => Action::NotModelled("ctrl++: ◑▸"),
+            Key::MinusOperator => Action::NotModelled("ctrl+−: ◂◐"),
+            Key::Enter => Action::NotModelled("ctrl+enter: ≈"),
+            // The number row.
+            Key::Decimal => Action::NotModelled("ctrl+.: capture"),
+            Key::Negative => Action::Prompt(Prompt::Answer),
+            // Modifiers and editing.
             Key::Var => Action::InsertGlyph('→'),
-            Key::LeftParen => Action::InsertGlyph('{'),
-            Key::RightParen => Action::InsertGlyph('}'),
-            Key::Square => Action::Template(Template::Absolute),
+            Key::Delete => Action::Delete(Delete::All),
             Key::Left => Action::Move(Motion::Start),
             Key::Right => Action::Move(Motion::End),
             Key::Tab => Action::NotModelled("ctrl+tab: page switch"),
@@ -453,7 +546,13 @@ impl State {
                 self.cursor = 0;
             }
             Action::Latch(modifiers) => self.modifiers = *modifiers,
-            Action::Evaluate | Action::Open(_) | Action::Ignored | Action::NotModelled(_) => {}
+            // A prompt inserts nothing by itself: the caller chooses an entry and
+            // applies it, so the line is untouched until then.
+            Action::Prompt(_)
+            | Action::Evaluate
+            | Action::Open(_)
+            | Action::Ignored
+            | Action::NotModelled(_) => {}
         }
     }
 

@@ -694,6 +694,28 @@ Still open, in the order they will bite:
   - Verified on the running app by clicking real pads: `4`, `2`, `2`, `enter` →
     `422` in the history. Screenshot refreshed:
     `fixtures/oracle/screens/shell-pad-keys.png`. Tests 253, `fmt` and `clippy` clean.
+  - **Then a regression the user caught, and it was painting changing what is
+    clickable.** After the legends went in, each cap became a *column* of two
+    children (legend, then cap), and the wrapper around them took the pointer press.
+    Clicking any pad key left the wrapper holding the mouse, the window's keyboard
+    focus went with it, and **every later keystroke was dropped** — arrows,
+    Backspace, digits. Measured both ways on the running app: at `e66ff7e` a click
+    followed by keyboard input loses the input; with the wrapper
+    `PointerEvents::BoxNone` the same sequence works (`5` clicked, then `8` typed →
+    `758`, then `left`+`backspace` → `7|8`). Two tests in `keys.rs` now pin the shape
+    of the repair, because this class of bug cannot be seen in a screenshot.
+  - **And the pad had grown too wide for its window**: the letters' last column,
+    the `↩` key and the space bar were clipped. Seven letter columns at the digit
+    pitch is the same width the number block's five columns take, which is what the
+    photograph shows; `LETTER_W` is now derived from `PAD_W` instead of being a
+    guessed 35 pt.
+  - The blue legends also gained their behaviour while this was in hand: `ctrl`
+    answers `ln(`, `log(`, `√`, `ⁿ√`, `[`, `]`, `sto→` and `clear`, and the symbol
+    menus (`∞β°` constants, `(−)` answer, `catalog` bases, `?` units, `÷` fraction)
+    open a picker whose every entry is tested to parse. The two legends with no
+    grammar behind them — `≠ ≥ ▸` (no relation operator) and `"a"` (no text type) —
+    answer `NotModelled` with the reason instead of opening an empty menu.
+    Tests 253 → **258**.
 
 - **2026-12-04 — the `TIXC` card escape is solved, and the stack model was the bug.**
   The previous entry named `FUN_1808e1e20` as the place to read instead of sweeping

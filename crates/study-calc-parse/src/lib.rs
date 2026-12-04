@@ -242,6 +242,12 @@ fn lex(input: &str) -> Result<(Vec<Token>, Vec<Span>), ParseError> {
                 tokens.push(Token::Name("pi".to_string()));
                 index += 1;
             }
+            // The constants the `∞β°` key offers with `ctrl`. They are names, not
+            // literal values, so the evaluator keeps the one definition of each.
+            '∞' => {
+                tokens.push(Token::Name("∞".to_string()));
+                index += 1;
+            }
             // The device's calculus signs are the commands they name.
             // The signs stay signs: the evaluator maps them, so a bare `sum(...)`
             // stays the list function while `Σ(...)` is the sum range.
