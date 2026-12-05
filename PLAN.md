@@ -1748,8 +1748,15 @@ the app computes but saves nothing — and the polish around it.
    opened with. See `study-calc-tns::{doc, page, session}` and
    `study-calc-ui::document`; the acceptance evidence is in the progress log.
 2. **P5: author entry rows.** The blocker is TI's **binary expression encoding**
-   inside `<sp:entr>`, not the tag escape (that is solved) and not a name delimiter.
-   Decoding it is what would let a *new* document carry the on-screen history.
+   inside `<sp:entr>` and the `sp:auth` blob beside it — not the tag escape (that is
+   solved) and not a name delimiter. **Measured 2026-12-04, twice, and it is worse
+   than "text will do":** a row authored as plain text
+   (`<sp:erow><sp:entr>6*7</sp:entr>…<sp:ctxt ang="1" cplx="1" comp="1"/></sp:erow>`)
+   opens as an **empty page** in the software — with and without the `sp:ctxt` tail
+   the device writes on every row. So the rows are not addressed by their text at all:
+   `sp:auth` holds the widget/row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page
+   whose `sp:auth` does not describe the rows renders none of them. Decoding that
+   structure — not the expression encoding alone — is what authoring needs.
 3. **The remaining screens**: `menu`, `trig`, and the app switcher. Catalog, variables
    and settings are the pattern; each is a pane over data a crate already has.
 4. **Page layouts** (1–4 panes).
