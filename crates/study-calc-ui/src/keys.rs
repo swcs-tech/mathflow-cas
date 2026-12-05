@@ -115,6 +115,9 @@ pub const KEYBOARD: &[(&str, HostKey)] = &[
     ("space", HostKey::Text(" ")),
     ("shift+;", HostKey::Text(":")),
     ("=", HostKey::Text("=")),
+    // A Windows path needs its separator, and the path prompt is a text field: the
+    // drive letter's `:` is `shift+;` above, this is the `\`.
+    ("\\", HostKey::Text("\\")),
     ("shift+enter", HostKey::Text(ARROW)),
     // The variables.
     ("a", HostKey::Device(Key::Letter('a'))),

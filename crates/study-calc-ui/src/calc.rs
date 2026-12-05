@@ -410,6 +410,29 @@ impl Calc {
     /// Saves the document to `path`, taking the settings from the app.
     pub fn save_document(&mut self, path: &std::path::Path, random: &[u8]) -> Result<(), String> {
         self.document.session.settings = to_document(&self.settings);
+        // A page we author carries the history, so the file opens in the software
+        // showing what it computed. A page **opened from a file** keeps its own rows:
+        // those are its stored bytes, not something this app can decode, and writing
+        // ours over them would destroy the user's work.
+        if self.document.session.page.is_authored() {
+            // shortcut: a row whose answer holds a character the card's text cannot
+            // carry — a radical, `π`, a superscript — is left out rather than written.
+            // Measured 2026-12-05: UTF-8 in a row makes the software refuse the whole
+            // document ("an error was found in the format of this document"), and the
+            // device writes such values as binary payloads, which are not decoded yet.
+            // Upgrade when they are, or when a numeric character reference is measured
+            // to survive the device's parser.
+            let rows = self
+                .history
+                .iter()
+                .filter(|row| row.input.is_ascii() && row.output.is_ascii())
+                .map(|row| study_calc_tns::EntryRow {
+                    input: row.input.clone(),
+                    output: row.output.clone(),
+                })
+                .collect();
+            self.document.session.page = study_calc_tns::Page::with_rows(rows);
+        }
         self.document.save(path, random)
     }
 
@@ -1165,6 +1188,12 @@ impl Calc {
 
     /// Types `text` as if it had been keyed, for a paste or a test.
     pub fn insert(&mut self, text: &str) {
+        // The path prompt is a text field of its own: `:` and `\` are how a Windows
+        // path is written, and they are typed, not keyed.
+        if matches!(self.pane, Pane::Path(_)) {
+            self.path_entry.push_str(text);
+            return;
+        }
         self.keypad.apply(&Action::Insert(text.to_string()));
     }
 
@@ -1396,6 +1425,56 @@ mod tests {
         other.open_document(&path).expect("opens");
         assert_eq!(other.settings().angle, calc.settings().angle);
         assert_eq!(other.document_name(), "session.tns");
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A page we save carries the history, in the shape the device renders — measured
+    /// 2026-12-05: the software shows `sp:entr` and `sp:disp` as stored and never
+    /// re-evaluates, so a file we write opens showing the rows we computed.
+    /// A path prompt that cannot express a drive letter is useless on Windows: the
+    /// characters a path needs arrive as text, and they go to the prompt.
+    #[test]
+    fn the_path_prompt_takes_a_windows_path() {
+        let mut calc = Calc::with_cas(None);
+        calc.prompt_path(DocumentCommand::SaveAs, "");
+        assert_eq!(calc.pane(), Pane::Path(DocumentCommand::SaveAs));
+        calc.insert("d:\\documents\\a b.tns");
+        assert_eq!(calc.path_entry(), "d:\\documents\\a b.tns");
+    }
+
+    #[test]
+    fn a_saved_document_carries_the_history_as_rows() {
+        let dir = std::env::temp_dir().join("study-calc-calc-rows");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("rows.tns");
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.insert("22/7");
+        calc.press(Key::Enter);
+        // A row whose answer is `√2` cannot be written as text, so it is left out and
+        // the rest of the page still opens; the limit is a `shortcut:` in `calc.rs`.
+        calc.insert("sqrt(2)");
+        calc.press(Key::Enter);
+        calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
+            .expect("saves");
+
+        // Read the page back the way the software does: its stored bytes, expanded to
+        // the text a reader can look at. A page read from a file is *preserved*, so it
+        // does not answer `rows()` — the proof is in the bytes.
+        let bytes = std::fs::read(&path).expect("reads");
+        let session = study_calc_tns::Session::read(&bytes).expect("reads the document");
+        let (text, expansion) = study_calc_tns::expand_tixc(&session.page.stored());
+        assert!(expansion.is_clean(), "{expansion:?}");
+        let text = String::from_utf8_lossy(&text).to_string();
+        assert!(text.contains("<sp:entr>1+2</sp:entr>"), "{text}");
+        assert!(text.contains("<sp:disp>3</sp:disp>"), "{text}");
+        assert!(text.contains("<sp:entr>22/7</sp:entr>"), "{text}");
+        assert!(
+            !text.contains("sqrt(2)"),
+            "a non-ASCII answer is left out, not written"
+        );
         std::fs::remove_file(&path).ok();
     }
 

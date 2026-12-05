@@ -564,16 +564,15 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
 
 **Not built, in the order it will bite.**
 
-1. **Authoring entry rows**, the only part of a document still unbuilt. A row's
-   `<sp:entr>` carries TI's **binary expression encoding**, not `TIXC` — measured on
-   `session1.tns`, the early rows hold plain text (`8^(1/3)`) and later ones hold
-   bytes containing literal `0x0C`, `0x0E` and `<`. So a page read from a file is kept
-   as its stored bytes and re-written untouched (a save preserves entries this project
-   cannot decode), while a *new* document's page is the wrapper with no rows. **Two probes made this narrower and worse:** a row authored
-   as plain text — with and without the `<sp:ctxt …/>` tail the device writes — opens
-   as an **empty page**, so rows are not addressed by their text either. `sp:auth`
-   carries the widget and row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page whose
-   `sp:auth` does not describe its rows renders none of them.
+1. **Authoring entry rows — text rows done, binary values left.** A page we build with
+   rows (the measured skeleton `card-skeleton.bin` + `sp:erow` elements) opens in the
+   software and shows them; the device renders `sp:entr`/`sp:disp` as stored and never
+   re-evaluates. What is left: a row whose **value** the device keeps binary — surds,
+   booleans, matrices, approximate floats — which needs the payload framing decoded from
+   a differential save. A row's text must also stay ASCII (a UTF-8 `√` makes the
+   software refuse the whole document); writing it as `&#8730;` is the unconfirmed
+   experiment. A page read from a file is still kept as its stored bytes and re-written
+   untouched, which is what stops a save eating entries this project cannot decode.
 
 **Built since this list was written, and crossed off:** the `menu`/`trig` screens, the
 graph extras (`Intersect`, the trace cursor), the polish (scrolling history and pickers,
@@ -704,6 +703,42 @@ Still open, in the order they will bite:
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-05 — a page we author with rows opens in the software.** The queue's last
+  item, and the reverse-engineering job it was blocked on turned out to be two
+  different jobs — one of which is now done.
+  - **The `TIXC` layer is closed for the card too.** Treating `sp:auth`, `sp:entr`,
+    `sp:exct`, `sp:disp` and `sp:full` as **opaque bytes** in both directions makes
+    `Problem1.xml` round-trip byte for byte: 6489 stored → 11800 text → 6489. That
+    retired the "name delimiter" theory properly and gave the writer its text spine.
+  - **The software renders what is stored — measured, not assumed.** Two probes on one
+    saved document: rewriting a row's *entry* (`8^(1/3)` → `9^(1/3)`) kept the stored
+    `2`, and rewriting its *value* (`2` → `3`) kept its entry. So there is no
+    re-evaluation on open, and a row is text we can write.
+  - **And it opens.** A page built as "the sample's widget tree + one row of ours"
+    (`1+2` → `3`) opened in the trial and showed the row; two rows of ours did too.
+    Screenshots: `fixtures/oracle/screens/device-authored-row.png`,
+    `device-two-rows.png`.
+  - **What a row is**: `sp:entr` (the entry), `sp:exct`, and `sp:rslt` with `sp:disp`
+    and `sp:full`. The page's start is the **measured skeleton**
+    (`fixtures/oracle/tns/card-skeleton.bin`, everything up to `</sp:auth>`), because
+    the widget tree and several head attributes are binary. `PAGE_HEAD` — the
+    text-only wrapper that rendered an empty page — is gone.
+  - **A limit measured the hard way:** a row whose answer is `√2` (UTF-8) makes the
+    software refuse the *entire* document — *"An error was found in the format of this
+    document."* The device never writes a byte above `0x7F` in the card text; surds and
+    `π` go into binary payloads. So the writer now leaves such rows out (a `shortcut:`
+    comment says when to upgrade), and the app's saved documents open.
+  - **A second bug the end-to-end run exposed:** the app's path prompt could not accept
+    `:` or `\`, so a Windows path could not be typed at all and `ctrl+s` silently wrote
+    a mangled file name into the working directory. The prompt now takes typed text.
+  - **What is left of the item**: the *values* the device keeps binary — booleans,
+    matrices, approximate floats, surds — are undecoded, so those rows cannot be
+    authored yet; and one experiment is written but unconfirmed, writing a surd as
+    `&#8730;2` (ASCII bytes, glyph from the XML parser). Both are named in
+    `docs/spec/tns-format.md`.
+  - Tests 340 → **345**, plus the `TIXC` round-trip test for the card. `clippy` and
+    `fmt` clean.
 
 - **2026-12-05 — the five display divergences closed, and the oracle sheet finished.**
   The last capture session left five places where our display disagreed with the

@@ -111,7 +111,7 @@ impl Session {
         }
         Ok(Session {
             settings,
-            page: page.unwrap_or(Page::Authored),
+            page: page.unwrap_or_else(Page::authored),
             version: tns.version,
         })
     }

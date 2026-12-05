@@ -4,7 +4,7 @@ The working list. Rewritten whenever an item closes; `PLAN.md` keeps the measure
 and the decisions, this file keeps the queue.
 
 State, 2026-12-05: **every v1 app runs**, the app owns a `.tns` document, the golden
-corpus is **320 cases**, and 340 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
+corpus is **320 cases**, and 345 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
 deferred past v1 by decision. The entry line now draws the device's maths — boxes,
 stacked shapes, a drawn radical, a caret that can stand inside any shape — and the page
 around it carries the device's own furniture: the `1.1` tab, `*name`, `RAD` + battery
@@ -20,7 +20,8 @@ Nothing is in flight.
 
 | # | Item | Size | What "done" means |
 | --- | --- | --- | --- |
-| 1 | **Authoring entry rows** | **large** | The last unbuilt part of a document, and the only reverse-engineering job left. **Re-scoped 2026-12-05:** the block is not the `TIXC` name table — the card body is *binary*, so a row is a widget tree in `sp:auth` plus value payloads in `sp:entr`/`sp:exct`, and neither is decoded (`docs/spec/tns-format.md`). Three steps, in order: make the expander treat the five payload-carrying elements as opaque and prove the payload boundary with a byte-exact `Problem1.xml` round trip; decode the payload framing from a differential save (one row changed, the rest identical); decode the widget tree from the card parser in `phoenix.dll`. Done means a document we author with one row opens in the software and shows that row. |
+| 1 | **A row whose value is binary** | medium | Text rows are done: a document we author with rows opens in the software and shows them (`device-authored-row.png`). What a row cannot carry yet is a value the device keeps **binary** — a surd, a boolean, a matrix, an approximate float — because that payload framing is undecoded. Attack it with a differential save: one document, one row changed, the rest byte-identical. Also written and unconfirmed: a surd as `&#8730;2`, ASCII bytes with the glyph from the XML parser. |
+| 2 | **The card's widget tree** | large | `sp:auth` is binary and copied verbatim from the measured sample (`card-skeleton.bin`). Decoding it would let a page be built without the sample: several panes, more than one app, a page whose rows the device reflows itself. Not needed for authoring rows. |
 
 ## Close behind, when a capture session runs
 

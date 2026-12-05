@@ -3,49 +3,50 @@
 //! A page is kept in **one of two states**, and the distinction is the whole point
 //! of this module:
 //!
-//! - **Authored** ([`Page::authored`]) — the wrapper elements the software's own
-//!   file has (`prob`, `sym`, `card`, `isDummyCard`, `flag`, `wdgt`) and no rows. A
-//!   new document starts with one of these.
+//! - **Authored** ([`Page::authored`], [`Page::with_rows`]) — the wrapper the
+//!   software's own file has (`prob`, `sym`, `card`, `isDummyCard`, `flag`, `wdgt`,
+//!   the widget tree) plus the rows we write. A new document starts with one of
+//!   these.
 //! - **Preserved** ([`Page::preserved`]) — the page's **stored bytes**, exactly as
 //!   they came out of the file. Saving re-deflates and re-encrypts those bytes
 //!   untouched, so a document that was opened keeps every entry it had.
 //!
-//! Why a page is never authored *with* rows: the card body is a **binary**
-//! structure — a widget tree in `sp:auth` and value payloads in `sp:entr`/`sp:exct`
-//! — and neither has been decoded. Measured on `session1.tns`: the early rows hold
-//! plain text (`8^(1/3)`) and later ones hold bytes such as `mRow\xfa2\xca…`, with a
-//! literal `<` inside them, so they are not `TIXC` text and a text encoder cannot
-//! write them (`docs/spec/tns-format.md`, *the card body is binary*). Inventing them
-//! would put a document on disk that the software renders as garbage. Preserving the
-//! stored bytes is the only lossless option, and it is what stops a save from eating
-//! a user's work.
+//! **Writing rows works because the device trusts them (measured 2026-12-05).** Two
+//! probes on the trial: a row whose entry text was rewritten (`8^(1/3)` →
+//! `9^(1/3)`) still showed its stored `2`, and a row whose stored value was rewritten
+//! (`2` → `3`) still showed its own entry — so the software renders `sp:entr` and
+//! `sp:disp` as stored and never re-evaluates on open. A page we build with one row
+//! (`1+2` → `3`) opened and showed it.
+//!
+//! What is *not* decoded is the card's **binary** widget tree: `sp:auth` holds bytes
+//! that are not `TIXC` text, so [`SKELETON`] is copied from the measured sample and
+//! the rows are appended as text (`docs/spec/tns-format.md`).
 
 use crate::tixc::BANNER;
 
-/// The wrapper a `Problem1.xml` needs, with no rows.
+/// The wrapper a page starts with: everything up to the widget tree, which is binary.
 ///
-/// The measured sample's own header, minus the parts that are the software's build
-/// stamp rather than the document's content: `pbname` is empty and `isDummyCard` is
-/// `0`, because the page is a real one.
-const PAGE_HEAD: &str = concat!(
-    r#"<prob xmlns="urn:TI.P" ver="1.0" pbname="">"#,
-    r#"<sym></sym>"#,
-    r#"<card clay="0" h1="0" h2="0" w1="0" w2="0">"#,
-    r#"<isDummyCard>0</isDummyCard>"#,
-    r#"<flag>0</flag>"#,
-    r#"<wdgt xmlns:sp="urn:TI.S" type="TI.S" ver="1.0">"#,
-    r#"<sp:value>0</sp:value>"#,
-);
+/// Measured: the sample's `prob`/`card` elements carry binary attribute bytes too, so
+/// the whole span up to `</sp:auth>` is copied rather than rebuilt.
+const SKELETON: &[u8] = include_bytes!("../../../fixtures/oracle/tns/card-skeleton.bin");
 
-/// The closing elements that match [`PAGE_HEAD`].
+/// One entry row: what was typed, and what the device shows for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryRow {
+    /// The entry line's text, as typed.
+    pub input: String,
+    /// The answer as the device prints it, or the quoted error message.
+    pub output: String,
+}
+
+/// The closing elements that follow the rows.
 const PAGE_TAIL: &str = "</wdgt></card></prob>";
 
 /// A problem page, authored or preserved.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// A page we wrote: the software's wrapper, no rows.
-    #[default]
-    Authored,
+    /// A page we wrote: the software's wrapper and the rows we were given.
+    Authored(Vec<EntryRow>),
     /// A page read from a file, kept as the **stored** bytes it had.
     ///
     /// "Stored" means after `TIXC` abbreviation and before deflate: what
@@ -55,11 +56,23 @@ pub enum Page {
     Preserved(Vec<u8>),
 }
 
+impl Default for Page {
+    fn default() -> Self {
+        Page::authored()
+    }
+}
+
 impl Page {
     /// A page with no rows, for a new document.
     #[must_use]
     pub fn authored() -> Self {
-        Page::Authored
+        Page::Authored(Vec::new())
+    }
+
+    /// A page carrying these rows, written as text beside the sample's widget tree.
+    #[must_use]
+    pub fn with_rows(rows: Vec<EntryRow>) -> Self {
+        Page::Authored(rows)
     }
 
     /// A page that keeps the stored bytes it was read with.
@@ -75,10 +88,13 @@ impl Page {
     #[must_use]
     pub fn stored(&self) -> Vec<u8> {
         match self {
-            Page::Authored => {
-                let mut text = Vec::with_capacity(256);
+            Page::Authored(rows) => {
+                let mut text = Vec::with_capacity(256 + rows.len() * 160);
                 text.extend_from_slice(BANNER);
-                text.extend_from_slice(PAGE_HEAD.as_bytes());
+                text.extend_from_slice(SKELETON);
+                for row in rows {
+                    write_row(&mut text, row);
+                }
                 text.extend_from_slice(PAGE_TAIL.as_bytes());
                 crate::tixc::compress(&text)
             }
@@ -94,7 +110,58 @@ impl Page {
     /// that is what decides how it is written.
     #[must_use]
     pub fn is_authored(&self) -> bool {
-        matches!(self, Page::Authored)
+        matches!(self, Page::Authored(_))
+    }
+
+    /// The rows this page carries, for a caller that wants to round-trip them.
+    #[must_use]
+    pub fn rows(&self) -> &[EntryRow] {
+        match self {
+            Page::Authored(rows) => rows,
+            Page::Preserved(_) => &[],
+        }
+    }
+}
+
+/// Appends one `<sp:erow>`, the shape the device writes: the entry, its exact form,
+/// the result element with the value it shows, and the context the row was entered
+/// in.
+///
+/// The `ctxt` attributes are the sample's (`ang="1" cplx="1" comp="1"`), not the
+/// document's live settings — measured, and enough for the software to render the
+/// row. `exct` is written as the entry's text, which is what the sample does for
+/// every row whose value is text.
+fn write_row(out: &mut Vec<u8>, row: &EntryRow) {
+    out.extend_from_slice(b"<sp:erow><sp:entr>");
+    escape(out, &row.input);
+    out.extend_from_slice(b"</sp:entr><sp:exct>");
+    escape(out, &row.input);
+    out.extend_from_slice(b"</sp:exct><sp:rslt><sp:warn2>{}</sp:warn2><sp:disp>");
+    escape(out, &row.output);
+    out.extend_from_slice(b"</sp:disp><sp:full>");
+    escape(out, &row.output);
+    out.extend_from_slice(b"</sp:full></sp:rslt><sp:ctxt ang=\"1\" cplx=\"1\" comp=\"1\"/></sp:erow>");
+}
+
+/// The characters XML cannot hold raw, and everything outside ASCII.
+///
+/// Measured 2026-12-05: the card's text holds **no** byte above `0x7F` — the device
+/// writes a surd or `π` as a binary payload, never as UTF-8 — and a row whose value
+/// carried `√2` as UTF-8 made the software refuse the whole document ("an error was
+/// found in the format of this document"). So a non-ASCII answer is written as a
+/// numeric character reference, which keeps the bytes ASCII and leaves the glyph to
+/// the XML parser.
+fn escape(out: &mut Vec<u8>, text: &str) {
+    for glyph in text.chars() {
+        match glyph {
+            '&' => out.extend_from_slice(b"&amp;"),
+            '<' => out.extend_from_slice(b"&lt;"),
+            '>' => out.extend_from_slice(b"&gt;"),
+            '"' => out.extend_from_slice(b"&quot;"),
+            '\'' => out.extend_from_slice(b"&apos;"),
+            other if other.is_ascii() => out.push(other as u8),
+            other => out.extend_from_slice(format!("&#{};", other as u32).as_bytes()),
+        }
     }
 }
 
@@ -113,6 +180,69 @@ mod tests {
         let stored = crate::document::inflate(&plain).expect("inflates");
         let text = crate::expand_tixc(&stored).0;
         (stored, text)
+    }
+
+    /// The skeleton is the measured sample's own head, minus the banner: this is
+    /// where the widget tree comes from, and it fails if the file is regenerated from
+    /// something else.
+    #[test]
+    fn the_skeleton_is_the_samples_own_head() {
+        let tns = crate::read(SAMPLE).expect("reads");
+        let payload = tns.entries[1].bytes(SAMPLE);
+        let header = crate::decrypt_header(payload).expect("header");
+        let plain = crate::decrypt_body(payload, &header).expect("body");
+        let mut stored = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::DeflateDecoder::new(&plain[..]),
+            &mut stored,
+        )
+        .expect("inflates");
+        let (xml, _) = crate::expand_tixc(&stored);
+        let end = xml
+            .windows(b"</sp:auth>".len())
+            .position(|window| window == b"</sp:auth>")
+            .expect("the sample has a widget tree")
+            + b"</sp:auth>".len();
+        assert_eq!(SKELETON, &xml[crate::BANNER.len()..end]);
+    }
+
+    /// A page we author carries the rows we give it, in the shape the device writes:
+    /// the entry, its exact form, and the value it shows.
+    #[test]
+    fn an_authored_page_keeps_its_rows() {
+        let page = Page::with_rows(vec![
+            EntryRow {
+                input: "1+2".to_string(),
+                output: "3".to_string(),
+            },
+            EntryRow {
+                input: "sqrt(2)".to_string(),
+                output: "1.41421".to_string(),
+            },
+        ]);
+        assert_eq!(page.rows().len(), 2);
+        let (text, expansion) = crate::expand_tixc(&page.stored());
+        assert!(expansion.is_clean(), "{expansion:?}");
+        let text = String::from_utf8_lossy(&text).to_string();
+        assert!(
+            text.contains("<sp:erow><sp:entr>1+2</sp:entr><sp:exct>1+2</sp:exct>"),
+            "{text}"
+        );
+        assert!(text.contains("<sp:disp>3</sp:disp><sp:full>3</sp:full>"), "{text}");
+        assert!(text.contains("<sp:entr>sqrt(2)</sp:entr>"), "{text}");
+        assert!(text.ends_with("</sp:erow></wdgt></card></prob>"), "{text}");
+    }
+
+    /// An entry is XML, so a character the markup owns is escaped.
+    #[test]
+    fn a_row_escapes_what_the_markup_owns() {
+        let page = Page::with_rows(vec![EntryRow {
+            input: "1<2&3".to_string(),
+            output: "\"Error: nope\"".to_string(),
+        }]);
+        let (text, _) = crate::expand_tixc(&page.stored());
+        let text = String::from_utf8_lossy(&text).to_string();
+        assert!(text.contains("<sp:entr>1&lt;2&amp;3</sp:entr>"), "{text}");
     }
 
     #[test]

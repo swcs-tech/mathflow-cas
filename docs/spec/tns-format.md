@@ -262,11 +262,54 @@ clean 19-name table (a payload's `<` no longer registers anything), but the payl
 boundary itself is not yet reliable: two names still leak, so the rule "a payload never
 contains its own closing escape" is not proved.
 
-**What this means for the writer:** reading any document is safe. *Authoring* a card
-body needs the **binary card format** — the widget tree in `sp:auth` and the values in
-`sp:entr`/`sp:exct` — which is a different job from `TIXC` and is not solved.
-`Document.xml` — the only entry a Calculator document needs — round-trips byte for
-byte, so the app-document feature needs no further format work.
+**What this means for the writer:** with those five elements opaque, `Problem1.xml`
+round-trips byte for byte as well — 6489 stored bytes expand to 11800 and go back to
+the same 6489 (`tixc::expand`/`compress`, pinned by a test). So the `TIXC` layer is
+solved for the card too; what is left is the card's own binary payloads.
+
+### Authoring a row — **solved for text values** (2026-12-05)
+
+Three probes on the trial settled how the software reads a page and whether we can
+write one:
+
+| Probe | What we changed | What the software showed |
+| --- | --- | --- |
+| entry | row 1's entry text `8^(1/3)` → `9^(1/3)`, its stored value left `2` | `9^(1/3)` → `2` |
+| value | row 1's stored value `2` → `3`, its entry text left `8^(1/3)` | `8^(1/3)` → `3` |
+| authored page | a page we built: the sample's widget tree, then **one row of ours** (`1+2` → `3`) | `1+2` → `3` |
+
+So the software renders `sp:entr` and `sp:disp` **as stored** and never re-evaluates on
+open — which is what makes authoring possible: a row is text we write. A page with two
+rows of ours opens with both. Screenshots:
+`fixtures/oracle/screens/device-authored-row.png`, `device-two-rows.png`.
+
+What a row needs, in the shape the sample writes:
+
+```xml
+<sp:erow><sp:entr>1+2</sp:entr><sp:exct>1+2</sp:exct>
+  <sp:rslt><sp:warn2>{}</sp:warn2><sp:disp>3</sp:disp><sp:full>3</sp:full></sp:rslt>
+<sp:ctxt ang="1" cplx="1" comp="1"/></sp:erow>
+```
+
+`PAGE_HEAD` was retired with this: the page's start is now the **measured skeleton**,
+`fixtures/oracle/tns/card-skeleton.bin` — everything up to and including `</sp:auth>`,
+copied from the sample because the widget tree is binary (`SunAwtDialog`-free, just
+bytes). The head elements carry binary attribute bytes too (`urn:TI.P…`), so rebuilding
+them from text is not an option.
+
+**Two limits, both measured or named:**
+
+- **A row's text must be ASCII.** A row whose answer was `√2` (UTF-8) made the software
+  refuse the *whole* document — *"An error was found in the format of this document."*
+  The device never writes a byte above `0x7F` in the card's text: a surd or `π` goes
+  into a binary payload instead. So the writer leaves such rows out for now, and the
+  experiment that could lift this — writing `&#8730;2` (a numeric character reference,
+  ASCII bytes, glyph from the XML parser) — is written but **not yet confirmed** on the
+  device.
+- **The values a device keeps binary are still undecoded**: booleans, matrices,
+  approximate floats, and every surd. A row whose answer is one of those cannot be
+  authored until the payload framing is decoded; that is the next job, and the probes
+  above are how it should be attacked (one saved document, one row changed).
 
 ## Writing a file
 

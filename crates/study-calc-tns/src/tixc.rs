@@ -19,10 +19,11 @@
 //!
 //! - A tag *name* is escaped, never an attribute name. `0x0F` never appears as a
 //!   tag abbreviation, and `<sp:ctxt ang="1" cplx="1"/>` is written literally.
-//! - A name that ends in a binary token (`mRow`, `8^(2/3)`, a device-internal
-//!   string) is only escaped when the raw bytes have already been registered as a
-//!   name, which is what the device does and what keeps the two directions
-//!   symmetric. See `docs/spec/tns-format.md` for the residual byte diff.
+//! - An element whose content is **binary** — `sp:auth`, `sp:entr`, `sp:exct`,
+//!   `sp:disp`, `sp:full` — has its bytes copied verbatim in both directions. A
+//!   payload holds a literal `0x3C`, so reading it as text registers names the device
+//!   never wrote; with the rule, `Problem1.xml` round-trips byte for byte as well
+//!   (`docs/spec/tns-format.md`).
 //!
 //! Derived from `FUN_1808e1e20` / `FUN_1808e2470` / `FUN_1808e2560` in
 //! `phoenix.dll` (decompilation in `.oracle/tns-helper.c`) and checked against
@@ -37,6 +38,26 @@ const OPEN: u8 = 0x0C;
 /// The escape byte that stands for a closing tag (`</name>`, or `<name` when the
 /// document ends the tag with `>` inside the same two bytes).
 const CLOSE: u8 = 0x0E;
+
+/// The elements whose content is **binary**, not text: the card's widget tree and
+/// the value payloads that sit beside the entry.
+///
+/// Measured 2026-12-05: `sp:entr` holds a literal `0x3C` — a text writer would have
+/// escaped it — and reading those bytes as text registers names the device never
+/// wrote. So inside these five elements the bytes are copied verbatim: no escape is
+/// interpreted and no name is registered.
+const OPAQUE: &[&[u8]] = &[
+    b"sp:auth",
+    b"sp:entr",
+    b"sp:exct",
+    b"sp:disp",
+    b"sp:full",
+];
+
+/// Whether an element's content is opaque binary rather than text.
+fn is_opaque(name: &[u8]) -> bool {
+    OPAQUE.iter().any(|opaque| *opaque == name)
+}
 
 /// What ended an entry, as far as the escape can say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,9 +103,28 @@ pub fn expand(abbreviated: &[u8]) -> (Vec<u8>, Expansion) {
     };
     let mut mode = Mode::Text;
     let mut quote = 0u8;
+    // The opaque element whose closing escape ends the verbatim run.
+    let mut opaque: Option<usize> = None;
+    // An opaque element opened with a literal tag: its payload starts after the `>`.
+    let mut pending: Option<Vec<u8>> = None;
     let mut index = 0;
     while index < abbreviated.len() {
         let byte = abbreviated[index];
+        if let Some(id) = opaque {
+            // Verbatim: the payload's own bytes, up to its closing escape.
+            if abbreviated[index..].starts_with(&[CLOSE, id as u8]) {
+                out.extend_from_slice(b"</");
+                out.extend_from_slice(&names[id]);
+                out.push(b'>');
+                index += 2;
+                opaque = None;
+                expansion.closed += 1;
+                continue;
+            }
+            out.push(byte);
+            index += 1;
+            continue;
+        }
         if mode == Mode::Text {
             if abbreviated[index..].starts_with(b"<![CDATA[") {
                 let end = match find(&abbreviated[index + 9..], b"]]>") {
@@ -106,7 +146,12 @@ pub fn expand(abbreviated: &[u8]) -> (Vec<u8>, Expansion) {
                         mode = Mode::Tag;
                         quote = 0;
                     }
-                    _ => out.push(b'>'),
+                    _ => {
+                        out.push(b'>');
+                        if is_opaque(name) {
+                            opaque = names.iter().position(|known| known == name);
+                        }
+                    }
                 }
                 expansion.opened += 1;
                 continue;
@@ -136,12 +181,19 @@ pub fn expand(abbreviated: &[u8]) -> (Vec<u8>, Expansion) {
                 continue;
             }
             if byte == b'<' {
-                let name_end = name_end(abbreviated, index + 1);
-                register(&mut names, &abbreviated[index + 1..name_end]);
-                out.extend_from_slice(&abbreviated[index..name_end]);
-                index = name_end;
+                let end_of_name = name_end(abbreviated, index + 1);
+                let name = &abbreviated[index + 1..end_of_name];
+                register(&mut names, name);
+                let opaque_name = is_opaque(name).then(|| name.to_vec());
+                out.extend_from_slice(&abbreviated[index..end_of_name]);
+                index = end_of_name;
                 mode = Mode::Tag;
                 quote = 0;
+                if let Some(name) = opaque_name {
+                    // The tag's attributes and `>` are copied by the tag path; the
+                    // payload starts after them, so arm the run once the `>` lands.
+                    pending = Some(name);
+                }
                 continue;
             }
             out.push(byte);
@@ -161,6 +213,11 @@ pub fn expand(abbreviated: &[u8]) -> (Vec<u8>, Expansion) {
             quote = byte;
         } else if byte == b'>' {
             mode = Mode::Text;
+            if let Some(name) = pending.take() {
+                if !out.ends_with(b"/") {
+                    opaque = names.iter().position(|known| *known == name);
+                }
+            }
         }
         out.push(byte);
         index += 1;
@@ -275,25 +332,54 @@ pub fn compress(xml: &[u8]) -> Vec<u8> {
         let end = tag_end(xml, index);
         let name = &xml[index + 1..name_end(xml, index + 1)];
         let self_closing = xml.get(end.wrapping_sub(2)) == Some(&b'/');
-        match names.iter().position(|known| known == name) {
-            Some(id) => {
-                out.extend_from_slice(&[OPEN, id as u8]);
-                // The `>` is implied only when nothing else follows the name.
-                let attributes = &xml[name_end(xml, index + 1)..end];
-                let bare = attributes.len() == 1 && attributes[0] == b'>';
-                if !bare {
-                    out.extend_from_slice(attributes);
+        // An opaque element's content is bytes, not markup: copy it verbatim up to
+        // its own closing tag, which is escaped like any other.
+        if !self_closing && is_opaque(name) {
+            let closing = [b"</".as_slice(), name, b">"].concat();
+            write_open(&mut out, &mut names, xml, index, end, name);
+            match find(&xml[end..], &closing) {
+                Some(body_end) => {
+                    out.extend_from_slice(&xml[end..end + body_end]);
+                    let id = names.iter().position(|known| known == name).unwrap_or(0);
+                    out.extend_from_slice(&[CLOSE, id as u8]);
+                    index = end + body_end + closing.len();
                 }
+                None => index = end,
             }
-            None => {
-                register(&mut names, name);
-                out.extend_from_slice(&xml[index..end]);
-            }
+            continue;
         }
+        write_open(&mut out, &mut names, xml, index, end, name);
         index = end;
         let _ = self_closing;
     }
     out
+}
+
+/// Writes one opening tag: an escape once its name is registered, the literal tag
+/// (and the registration) the first time, keeping its attributes either way.
+fn write_open(
+    out: &mut Vec<u8>,
+    names: &mut Vec<Vec<u8>>,
+    xml: &[u8],
+    index: usize,
+    end: usize,
+    name: &[u8],
+) {
+    match names.iter().position(|known| known == name) {
+        Some(id) => {
+            out.extend_from_slice(&[OPEN, id as u8]);
+            // The `>` is implied only when nothing else follows the name.
+            let attributes = &xml[name_end(xml, index + 1)..end];
+            let bare = attributes.len() == 1 && attributes[0] == b'>';
+            if !bare {
+                out.extend_from_slice(attributes);
+            }
+        }
+        None => {
+            register(names, name);
+            out.extend_from_slice(&xml[index..end]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -410,24 +496,21 @@ mod compress_tests {
         );
     }
 
-    /// `Problem1.xml` expands cleanly, and it does **not** yet compress back to the
-    /// stored bytes. The tag names are not the reason: every ordinary name resolves
-    /// and is escaped identically. What differs is the device's delimiter for a tag
-    /// name — `FUN_1808e1e20` stops a name only at space, `/` or `>` — so a literal
-    /// `<` that follows an escaped open tag inside card content is read as starting
-    /// a tag, and the bytes after it are registered as a name the device never
-    /// registered. Authoring from scratch is therefore not safe yet; reading is.
+    /// The card body round-trips too, once the payload-carrying elements are treated
+    /// as opaque (measured 2026-12-05): 6489 stored bytes expand to 11800 and go back
+    /// to the same 6489. Before the opaque rule the payload's literal `<` was read as
+    /// a tag and the encoder lost 10 bytes.
     #[test]
-    fn the_card_body_expands_cleanly_but_does_not_yet_compress_back() {
+    fn the_card_body_round_trips_byte_for_byte() {
         let abbreviated = stored(1);
         assert_eq!(abbreviated.len(), 6489);
         let (xml, expansion) = expand(&abbreviated);
         assert!(expansion.is_clean(), "{expansion:?}");
-        // The known limit, pinned so a fix is visible as a change here.
-        assert_ne!(
-            compress(&xml).len(),
-            abbreviated.len(),
-            "the card body now round-trips: delete this test and the note in tns-format.md"
+        assert_eq!(xml.len(), 11800);
+        assert_eq!(
+            compress(&xml),
+            abbreviated,
+            "the card body's encoder does not reproduce the stored form"
         );
     }
 }
