@@ -20,36 +20,77 @@ use crate::keys::HostKey;
 use crate::mathbox::{layout_entry, MathBox};
 use crate::pad::{Letter, LETTERS, ROWS, TOP_LEFT, TOP_RIGHT, TOUCHPAD};
 
-/// The key colours, which are the handheld's rather than the theme's: a charcoal
-/// body, crisp off-white keys for functions, slate keys for the digits, dark
-/// printed legends and blue for the `ctrl` lamp.
-const PAD_BG: u32 = 0x16191f;
-const PAD_BORDER: u32 = 0x2a2f3a;
-const KEY_FACE: u32 = 0xf8fafc;
+/// The key colours: a smoked-glass charcoal body, luminous porcelain function
+/// keys, slate-glass digit keys, and iOS system blue for latched modifiers.
+const PAD_BG: u32 = 0x161a24e8;
+const PAD_BORDER: u32 = 0xffffff2b;
+const KEY_FACE: u32 = 0xfafcff;
 const KEY_FACE_HOVER: u32 = 0xffffff;
-const KEY_BORDER: u32 = 0xcbd5e1;
-const KEY_LIP: u32 = 0x94a3b8;
+const KEY_BORDER: u32 = 0xdbe4f0;
+const KEY_LIP: u32 = 0xb8c5d8;
 const KEY_INK: u32 = 0x0f172a;
-const DIGIT_FACE: u32 = 0x333b48;
-const DIGIT_FACE_HOVER: u32 = 0x3f4959;
-const DIGIT_BORDER: u32 = 0x475569;
-const DIGIT_LIP: u32 = 0x1e293b;
+const DIGIT_FACE: u32 = 0x2c3444;
+const DIGIT_FACE_HOVER: u32 = 0x3a4458;
+const DIGIT_BORDER: u32 = 0x4b566c;
+const DIGIT_LIP: u32 = 0x1b212d;
 const DIGIT_INK: u32 = 0xffffff;
-const LIT_FACE: u32 = 0x3898ec;
-const LIT_LIP: u32 = 0x1d6fb8;
-/// The device's second legends: blue on the black body, above every cap.
-const LEGEND_BLUE: u32 = 0x60b8f0;
+const LIT_FACE: u32 = 0x0a84ff;
+const LIT_LIP: u32 = 0x0062cc;
+/// The device's second legends: sky blue on the dark glass body, above every cap.
+const LEGEND_BLUE: u32 = 0x5ac8fa;
 
-/// The page bar, sampled off the handheld's own screen: a charcoal strip, a white
-/// page tab, near-white type, and a green cell behind a near-white outline.
-///
-/// These are the device's colours, not the theme's, for the same reason the keypad
-/// carries its own — the page bar is the handheld's furniture.
-const PAGE_BAR: u32 = 0x363636;
-const PAGE_TAB: u32 = 0xffffff;
-const PAGE_INK: u32 = 0x111111;
-const PAGE_TEXT: u32 = 0xf2f2f2;
-const PAGE_BATTERY: u32 = 0x29d23a;
+/// Liquid Glass surface helpers, adapting cleanly to light and dark themes.
+fn glass(light: Rgba, dark: Rgba) -> AdaptiveColor {
+    AdaptiveColor::new(light, dark)
+}
+
+fn glass_card_bg() -> AdaptiveColor {
+    glass(rgba(0xffffffd8), rgba(0x1c212cd9))
+}
+
+fn glass_card_border() -> AdaptiveColor {
+    glass(rgba(0xffffffea), rgba(0xffffff24))
+}
+
+fn glass_chrome_bg() -> AdaptiveColor {
+    glass(rgba(0xf4f7fce0), rgba(0x161a23e0))
+}
+
+fn glass_hairline() -> AdaptiveColor {
+    glass(rgba(0x0f172a14), rgba(0xffffff1a))
+}
+
+fn glass_pill_bg() -> AdaptiveColor {
+    glass(rgba(0xffffffc4), rgba(0x283040cc))
+}
+
+fn glass_pill_hover() -> AdaptiveColor {
+    glass(rgb(0xffffff), rgba(0x333d52e6))
+}
+
+fn glass_row_alt() -> AdaptiveColor {
+    glass(rgba(0xf1f5fa99), rgba(0xffffff0a))
+}
+
+fn glass_capsule_bg() -> AdaptiveColor {
+    glass(rgba(0xffffff80), rgba(0x1c212c99))
+}
+
+fn glass_active_tab_bg() -> AdaptiveColor {
+    glass(rgb(0xffffff), rgba(0x2c3446f2))
+}
+
+fn glass_entry_bg() -> AdaptiveColor {
+    glass(rgba(0xffffffb8), rgba(0x161a23b8))
+}
+
+/// The page bar, sampled off the handheld's own screen and finished as frosted
+/// dark glass with a pill page tab and iOS green battery cell.
+const PAGE_BAR: u32 = 0x1b202be0;
+const PAGE_TAB: u32 = 0xffffffea;
+const PAGE_INK: u32 = 0x0f172a;
+const PAGE_TEXT: u32 = 0xf8fafc;
+const PAGE_BATTERY: u32 = 0x34c759;
 
 /// The width of one whole cap, and the gap between two caps.
 ///
@@ -141,7 +182,7 @@ fn cap_styled(
         .items_center()
         .justify_center()
         .border_1()
-        .border_b(px(2.5))
+        .border_b(px(2.0))
         .border_color(move || {
             if lit() {
                 rgb(LIT_FACE)
@@ -209,9 +250,9 @@ fn cap_styled(
                 }),
         );
     face = match split {
-        Some(SplitSide::Left) => face.rounded_l(px(5.0)).rounded_r(px(0.0)),
-        Some(SplitSide::Right) => face.rounded_r(px(5.0)).rounded_l(px(0.0)),
-        None => face.rounded(px(5.0)),
+        Some(SplitSide::Left) => face.rounded_l(px(9.0)).rounded_r(px(0.0)),
+        Some(SplitSide::Right) => face.rounded_r(px(9.0)).rounded_l(px(0.0)),
+        None => face.rounded(px(9.0)),
     };
     view()
         .flex_col()
@@ -576,25 +617,29 @@ fn page_bar(calc: Signal<Calc>) -> impl IntoElement + use<> {
     };
     view()
         .w_full()
-        .h(px(23.0))
+        .h(px(26.0))
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .px(px(4.0))
-        .bg(move || rgb(PAGE_BAR))
+        .gap(px(8.0))
+        .px(px(8.0))
+        .bg(move || rgba(PAGE_BAR))
+        .backdrop_blur(px(14.0))
+        .border_b_1()
+        .border_color(move || rgba(0xffffff1a))
         .child(
-            // The tab of page 1.1: white, and the one part of the bar the device
+            // The tab of page 1.1: frosted pill, and the one part of the bar the device
             // lets a reader press to change page.
             view()
-                .w(px(30.0))
-                .h(px(19.0))
+                .w(px(34.0))
+                .h(px(18.0))
+                .rounded_full()
                 .items_center()
                 .justify_center()
-                .bg(move || rgb(PAGE_TAB))
+                .bg(move || rgba(PAGE_TAB))
                 .child(
                     text("1.1")
                         .text_size(px(9.5))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || rgb(PAGE_INK)),
                 ),
         )
@@ -634,14 +679,28 @@ fn battery() -> impl IntoElement {
     view()
         .flex_col()
         .items_center()
-        .child(view().w(px(5.0)).h(px(2.0)).bg(move || rgb(PAGE_TEXT)))
+        .child(
+            view()
+                .w(px(5.0))
+                .h(px(2.0))
+                .rounded_t(px(1.5))
+                .bg(move || rgb(PAGE_TEXT)),
+        )
         .child(
             view()
                 .w(px(9.0))
                 .h(px(13.0))
+                .rounded(px(2.5))
+                .p(px(1.0))
                 .border_1()
                 .border_color(move || rgb(PAGE_TEXT))
-                .child(view().w_full().h_full().bg(move || rgb(PAGE_BATTERY))),
+                .child(
+                    view()
+                        .w_full()
+                        .h_full()
+                        .rounded(px(1.5))
+                        .bg(move || rgb(PAGE_BATTERY)),
+                ),
         )
 }
 
@@ -656,7 +715,7 @@ fn caret(size: f32, blink: Option<Signal<bool>>) -> impl IntoElement {
         .h(px(size * 1.1))
         .mx(px(1.5))
         .rounded_full()
-        .bg(move || theme().primary)
+        .bg(move || rgb(LIT_FACE))
         .opacity(move || match blink {
             Some(blink) if !blink.get() => 0.0_f32,
             _ => 1.0_f32,
@@ -685,14 +744,14 @@ fn history_row(row: Row, index: usize) -> impl IntoElement {
         // The device's row metrics, measured at 150% zoom: six pixels in on the
         // left, ten out on the right, 32 tall, and no rule between rows — the
         // alternating shading is the only separator it draws.
-        .pl(px(6.0))
-        .pr(px(10.0))
-        .py(px(7.0))
+        .pl(px(12.0))
+        .pr(px(14.0))
+        .py(px(8.0))
         .bg(move || {
             if odd {
-                theme().muted
+                glass_row_alt()
             } else {
-                theme().background
+                AdaptiveColor::TRANSPARENT
             }
         })
         .child(
@@ -743,10 +802,10 @@ fn entry_line(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .justify_center()
         // The same insets as a row: the device writes the line where a row's
         // maths starts.
-        .pl(px(6.0))
-        .pr(px(10.0))
-        .py(px(10.0))
-        .bg(move || theme().background)
+        .pl(px(12.0))
+        .pr(px(14.0))
+        .py(px(11.0))
+        .bg(glass_entry_bg)
         .child(dynamic(move || {
             let model = calc.get();
             let entry = model.entry();
@@ -823,16 +882,16 @@ fn entry_line(calc: Signal<Calc>) -> impl IntoElement + use<> {
 /// A compact status badge pill.
 fn status_pill(label: impl IntoReactive<SharedString>) -> impl IntoElement {
     view()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
-        .bg(move || theme().background)
+        .px(px(9.0))
+        .py(px(2.5))
+        .rounded_full()
+        .bg(glass_pill_bg)
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(glass_hairline)
         .child(
             text(label)
                 .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
 }
@@ -867,6 +926,7 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 ));
             }
             Pane::Settings => parts.push("settings".to_string()),
+            Pane::Home => parts.push("home".to_string()),
             Pane::Menu => parts.push(format!("menu ({} items)", model.picker_rows().len())),
             Pane::Trig => parts.push(format!("trig ({} items)", model.picker_rows().len())),
             Pane::Prompt(prompt) => parts.push(prompt.title().to_lowercase()),
@@ -894,8 +954,8 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .justify_between()
         .gap(px(8.0))
         .px(px(12.0))
-        .py(px(6.0))
-        .bg(move || theme().muted)
+        .py(px(7.0))
+        .bg(glass_chrome_bg)
         .child(
             view()
                 .flex_row()
@@ -941,11 +1001,12 @@ fn pane_card() -> View {
         .w_full()
         .h_full()
         .flex_col()
-        .rounded(px(10.0))
+        .rounded(px(22.0))
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
-        .shadow_sm()
+        .border_color(glass_card_border)
+        .bg(glass_card_bg)
+        .backdrop_blur(px(20.0))
+        .shadow_lg()
         .overflow_hidden()
 }
 
@@ -953,14 +1014,14 @@ fn pane_card() -> View {
 fn pane_header(title: impl IntoReactive<SharedString>) -> impl IntoElement {
     view()
         .w_full()
-        .px(px(14.0))
-        .py(px(10.0))
+        .px(px(16.0))
+        .py(px(11.0))
         .border_b_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().muted)
+        .border_color(glass_hairline)
+        .bg(glass_chrome_bg)
         .child(
             text(title)
-                .text_size(px(13.5))
+                .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
@@ -970,11 +1031,11 @@ fn pane_header(title: impl IntoReactive<SharedString>) -> impl IntoElement {
 fn pane_footer(hint: &'static str) -> impl IntoElement {
     view()
         .w_full()
-        .px(px(14.0))
+        .px(px(16.0))
         .py(px(8.0))
         .border_t_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().muted)
+        .border_color(glass_hairline)
+        .bg(glass_chrome_bg)
         .child(
             text(hint)
                 .text_size(px(11.0))
@@ -992,11 +1053,26 @@ fn screen(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> AnyElement {
         .flex_col()
         .gap(px(8.0))
         .child(tabs(calc))
+        .child(page_bar(calc))
         .child(
             view()
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
+                .child(
+                    when(
+                        move || is_page(calc.get().pane()),
+                        move || page(calc, plot_size),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Home,
+                        move || home_pane(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
                 .child(
                     when(
                         move || calc.get().pane() == Pane::Variables,
@@ -1008,13 +1084,6 @@ fn screen(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> AnyElement {
                     when(
                         move || calc.get().pane() == Pane::Catalog,
                         move || catalog_pane(calc),
-                    )
-                    .otherwise(|| view().hidden()),
-                )
-                .child(
-                    when(
-                        move || calc.get().pane() == Pane::Graphs,
-                        move || graph_pane(calc, plot_size),
                     )
                     .otherwise(|| view().hidden()),
                 )
@@ -1052,21 +1121,194 @@ fn screen(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> AnyElement {
                     )
                     .otherwise(|| view().hidden()),
                 )
+        )
+        .into_element()
+}
+
+/// Whether the screen is one of the page's apps, rather than a screen on top of them.
+fn is_page(pane: Pane) -> bool {
+    matches!(pane, Pane::Scratchpad | Pane::Graphs)
+}
+
+/// The page: one to four panes, each showing one of the two apps.
+///
+/// The device's `doc → Page Layout` splits a page into panes, and the apps inside
+/// them are the ones this app already runs — so a split page is layout over state
+/// that exists, with both panes reading and writing the same Calculator and plot.
+fn page(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> AnyElement {
+    // Which panes the layout shows. Three is one row of three; four is two rows of
+    // two, as the device arranges them.
+    let shown = move |index: usize| {
+        let layout = calc.get().page().layout();
+        match index {
+            0 => true,
+            1 => layout >= 2,
+            2 => layout == 3 || layout == 4,
+            3 => layout == 4,
+            _ => false,
+        }
+    };
+    let slot = move |index: usize| -> AnyElement {
+        let app = move || {
+            calc.get()
+                .page()
+                .apps()
+                .get(index)
+                .copied()
+                .unwrap_or(crate::calc::PageApp::Calculator)
+        };
+        // The pane the keys are on is the one outlined, worked out from the screen
+        // rather than trusted from a second field: the outline can then never say a
+        // pane has the keys when the keys are elsewhere.
+        let active = move || {
+            calc.get()
+                .page()
+                .apps()
+                .iter()
+                .position(|app| app.pane() == calc.get().pane())
+                == Some(index)
+        };
+        view()
+            .flex_1()
+            .h_full()
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(move || {
+                if active() {
+                    theme().primary
+                } else {
+                    theme().border
+                }
+            })
+            .child(
+                when(
+                    move || app() == crate::calc::PageApp::Calculator,
+                    move || scratchpad(calc),
+                )
+                .otherwise(|| view().hidden()),
+            )
+            .child(
+                when(
+                    move || app() == crate::calc::PageApp::Graphs,
+                    move || graph_pane(calc, plot_size),
+                )
+                .otherwise(|| view().hidden()),
+            )
+            .into_element()
+    };
+    view()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            view()
+                .flex_1()
+                .w_full()
+                .flex_row()
+                .gap(px(6.0))
+                .child(slot(0))
+                .child(
+                    when(move || shown(1), move || slot(1))
+                        .otherwise(|| view().hidden()),
+                )
                 .child(
                     when(
-                        move || calc.get().pane() == Pane::Scratchpad,
-                        move || scratchpad(calc),
+                        move || calc.get().page().layout() == 3,
+                        move || slot(2),
                     )
                     .otherwise(|| view().hidden()),
                 ),
         )
+        .child(
+            when(
+                move || calc.get().page().layout() == 4,
+                move || {
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .child(slot(2))
+                        .child(slot(3))
+                },
+            )
+            .otherwise(|| view().hidden()),
+        )
         .into_element()
+}
+
+/// The app switcher: the device's `home` screen, which picks an app for the pane.
+fn home_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = move || {
+        calc.get()
+            .home_rows()
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, live))| {
+                view()
+                    .focusable(false)
+                    .cursor_pointer()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.0))
+                    .py(px(9.0))
+                    .rounded(px(8.0))
+                    .bg(move || {
+                        if live {
+                            theme().background
+                        } else {
+                            theme().muted
+                        }
+                    })
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .hover(move |style| style.bg(theme().background))
+                    .active(|style| style.opacity(0.75))
+                    .on_press(move || {
+                        calc.update(|model| model.choose_app(index));
+                    })
+                    .child(
+                        text(name)
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if live {
+                                    theme().foreground
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                    )
+                    .child(
+                        text(if live { "open" } else { "not built" })
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    pane_card()
+        .child(pane_header("Home"))
+        .child(
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .p(px(12.0))
+                    .child(dynamic(rows)),
+            ),
+        )
+        .child(pane_footer(
+            "Press an app to open it in the current pane; Esc leaves",
+        ))
 }
 
 /// The scratchpad: history, the entry line, the status strip.
 fn scratchpad(calc: Signal<Calc>) -> AnyElement {
     pane_card()
-        .child(page_bar(calc))
         .child(
             // A scroll view, not a list capped at ten rows: the device's own history
             // scrolls, and a user who cannot reach an answer they just computed has
@@ -1100,9 +1342,9 @@ fn scratchpad(calc: Signal<Calc>) -> AnyElement {
                     )),
             ),
         )
-        .child(view().h(px(1.5)).bg(move || theme().border))
+        .child(view().h(px(1.0)).bg(glass_hairline))
         .child(entry_line(calc))
-        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(view().h(px(1.0)).bg(glass_hairline))
         .child(status(calc))
         .into_element()
 }
@@ -1155,24 +1397,24 @@ fn variables_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .child(pane_footer("Press a letter to insert that variable; Esc leaves"))
 }
 
-/// The app tabs: Calculator, Graphs — styled as a clean segmented control.
+/// The app tabs: Calculator, Graphs — styled as an iOS 26 Liquid Glass pill segmented control.
 fn tabs(calc: Signal<Calc>) -> impl IntoElement + use<> {
     let tab = move |label: &'static str, pane: Pane| {
         let lit = move || calc.get().pane() == pane;
         view()
             .focusable(false)
             .cursor_pointer()
-            .px(px(14.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .rounded_full()
             .bg(move || {
                 if lit() {
-                    theme().background
+                    glass_active_tab_bg()
                 } else {
-                    theme().border
+                    AdaptiveColor::TRANSPARENT
                 }
             })
-            .hover(move |style| style.bg(theme().background))
+            .hover(move |style| style.bg(glass_pill_hover()))
             .active(|style| style.opacity(0.8))
             .on_press(move || {
                 calc.update(|model| model.show(pane));
@@ -1180,7 +1422,7 @@ fn tabs(calc: Signal<Calc>) -> impl IntoElement + use<> {
             .child(
                 text(label)
                     .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || {
                         if lit() {
                             theme().foreground
@@ -1199,17 +1441,30 @@ fn tabs(calc: Signal<Calc>) -> impl IntoElement + use<> {
             view()
                 .flex_row()
                 .gap(px(4.0))
-                .p(px(3.0))
-                .rounded(px(8.0))
-                .bg(move || theme().border)
+                .p(px(4.0))
+                .rounded_full()
+                .bg(glass_capsule_bg)
+                .border_1()
+                .border_color(glass_card_border)
+                .backdrop_blur(px(14.0))
+                .shadow_sm()
                 .child(tab("Calculator", Pane::Scratchpad))
                 .child(tab("Graphs", Pane::Graphs)),
         )
         .child(
-            text("TI-Nspire CX II CAS")
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().muted_foreground),
+            view()
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded_full()
+                .bg(glass_capsule_bg)
+                .border_1()
+                .border_color(glass_card_border)
+                .child(
+                    text("TI-Nspire CX II CAS")
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground),
+                ),
         )
 }
 
@@ -1243,14 +1498,14 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
+                    .px(px(12.0))
+                    .py(px(7.0))
+                    .rounded(px(10.0))
                     .bg(move || {
                         if chosen {
-                            theme().primary
+                            rgb(LIT_FACE).into()
                         } else {
-                            theme().background
+                            AdaptiveColor::TRANSPARENT
                         }
                     })
                     .child(
@@ -1287,15 +1542,15 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 .px(px(12.0))
                 .py(px(8.0))
                 .border_b_1()
-                .border_color(move || theme().border)
+                .border_color(glass_hairline)
                 .child(
                     view()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(6.0))
-                        .bg(move || theme().muted)
+                        .px(px(14.0))
+                        .py(px(7.0))
+                        .rounded_full()
+                        .bg(glass_pill_bg)
                         .border_1()
-                        .border_color(move || theme().border)
+                        .border_color(glass_hairline)
                         .child(
                             text(move || {
                                 let search = calc.get().catalog_search().to_string();
@@ -1346,21 +1601,21 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
                 view()
                     .focusable(false)
                     .cursor_pointer()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(6.0))
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .rounded(px(12.0))
                     .bg(move || {
                         if chosen {
-                            theme().primary
+                            rgb(LIT_FACE).into()
                         } else {
-                            theme().muted
+                            glass_pill_bg()
                         }
                     })
                     .hover(move |style| {
                         if chosen {
                             style
                         } else {
-                            style.bg(theme().border)
+                            style.bg(glass_pill_hover())
                         }
                     })
                     .active(|style| style.opacity(0.75))
@@ -1420,11 +1675,11 @@ fn picker_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(move || theme().background)
-                    .hover(|style| style.bg(theme().muted))
+                    .px(px(12.0))
+                    .py(px(7.0))
+                    .rounded(px(10.0))
+                    .bg(move || rgba(0xffffff00))
+                    .hover(move |style| style.bg(glass_pill_bg()))
                     .active(|style| style.opacity(0.75))
                     .on_press(move || {
                         calc.update(|model| model.pick(index));
@@ -1482,12 +1737,12 @@ fn path_pane(
             view().flex_1().p(px(16.0)).child(
                 view()
                     .w_full()
-                    .px(px(12.0))
+                    .px(px(14.0))
                     .py(px(10.0))
-                    .rounded(px(6.0))
-                    .bg(move || theme().muted)
+                    .rounded(px(12.0))
+                    .bg(glass_pill_bg)
                     .border_1()
-                    .border_color(move || theme().border)
+                    .border_color(glass_hairline)
                     .child(
                         text(move || {
                             let typed = calc.get().path_entry().to_string();
@@ -1526,13 +1781,13 @@ fn settings_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(12.0))
+                    .px(px(14.0))
                     .py(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(move || theme().muted)
+                    .rounded(px(12.0))
+                    .bg(glass_pill_bg)
                     .border_1()
-                    .border_color(move || theme().border)
-                    .hover(|style| style.bg(theme().muted))
+                    .border_color(glass_hairline)
+                    .hover(move |style| style.bg(glass_pill_hover()))
                     .active(|style| style.opacity(0.75))
                     .on_press(move || {
                         calc.update(|model| model.cycle(index));
@@ -1545,17 +1800,17 @@ fn settings_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                     )
                     .child(
                         view()
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(5.0))
-                            .bg(move || theme().background)
+                            .px(px(10.0))
+                            .py(px(3.5))
+                            .rounded_full()
+                            .bg(glass_active_tab_bg)
                             .border_1()
-                            .border_color(move || theme().border)
+                            .border_color(glass_hairline)
                             .child(
                                 text(value)
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().primary),
+                                    .text_color(move || rgb(LIT_FACE)),
                             ),
                     )
                     .into_element()
@@ -1756,10 +2011,10 @@ fn graph_pane(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> impl IntoEle
                 .justify_between()
                 .gap(px(6.0))
                 .px(px(12.0))
-                .py(px(7.0))
+                .py(px(8.0))
                 .border_t_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().muted)
+                .border_color(glass_hairline)
+                .bg(glass_chrome_bg)
                 .child(
                     view().flex_row().gap(px(5.0)).children(
                         [
@@ -1775,13 +2030,13 @@ fn graph_pane(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> impl IntoEle
                             view()
                                 .focusable(false)
                                 .cursor_pointer()
-                                .px(px(9.0))
-                                .py(px(4.0))
-                                .rounded(px(5.0))
-                                .bg(move || theme().background)
+                                .px(px(10.0))
+                                .py(px(4.5))
+                                .rounded_full()
+                                .bg(glass_pill_bg)
                                 .border_1()
-                                .border_color(move || theme().border)
-                                .hover(|style| style.bg(theme().muted))
+                                .border_color(glass_hairline)
+                                .hover(move |style| style.bg(glass_pill_hover()))
                                 .active(|style| style.opacity(0.75))
                                 .on_press(move || {
                                     calc.update(|model| model.analyse(what));
@@ -1891,8 +2146,8 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
             .h(px(24.0))
             .items_center()
             .justify_center()
-            .rounded(px(5.0))
-            .hover(|style| style.bg(rgb(0x333b48)))
+            .rounded(px(8.0))
+            .hover(|style| style.bg(rgba(0xffffff1a)))
             .active(|style| style.opacity(0.6))
             .on_press(move || {
                 calc.update(|model| {
@@ -1915,10 +2170,10 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(move || rgb(0x2d3442))
+        .bg(move || rgba(0x2c3444e6))
         .border_1()
-        .border_color(move || rgb(0x475569))
-        .hover(|style| style.bg(rgb(0x3b4454)))
+        .border_color(move || rgba(0xffffff29))
+        .hover(|style| style.bg(rgb(0x3a4458)))
         .active(|style| style.opacity(0.6))
         .on_press(move || {
             calc.update(|model| {
@@ -1933,10 +2188,10 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .gap(px(4.0))
-        .rounded(px(14.0))
-        .bg(move || rgb(0x232832))
+        .rounded(px(20.0))
+        .bg(move || rgba(0x1e2431d9))
         .border_1()
-        .border_color(move || rgb(0x363d4d))
+        .border_color(move || rgba(0xffffff1f))
         .child(arrow(TOUCHPAD[0]))
         .child(
             view()
@@ -1987,11 +2242,12 @@ fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .flex_col()
         .w(px(PAD_OUTER_W))
         .p(px(PAD_PADDING))
-        .rounded(px(16.0))
+        .rounded(px(26.0))
         .border_1()
-        .border_color(move || rgb(PAD_BORDER))
-        .bg(move || rgb(PAD_BG))
-        .shadow_md()
+        .border_color(move || rgba(PAD_BORDER))
+        .bg(move || rgba(PAD_BG))
+        .backdrop_blur(px(22.0))
+        .shadow_xl()
         .gap(px(GAP))
         .child(
             view()
@@ -2026,8 +2282,11 @@ pub fn App() -> impl IntoElement {
         view()
             .w_full()
             .h_full()
-            .p(px(14.0))
-            .bg(move || theme().muted)
+            .p(px(16.0))
+            .bg_linear_to_br()
+            .gradient_from(move || glass(rgb(0xeaf1fc), rgb(0x0b101b)))
+            .gradient_via(move || glass(rgb(0xdfeaf9), rgb(0x111827)))
+            .gradient_to(move || glass(rgb(0xf1edfb), rgb(0x161224)))
             .text_color(move || theme().foreground)
             .on_layout(move |bounds: &Bounds<Points>| {
                 let measured = bounds.size.width.0;

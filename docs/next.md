@@ -4,11 +4,12 @@ The working list. Rewritten whenever an item closes; `PLAN.md` keeps the measure
 and the decisions, this file keeps the queue.
 
 State, 2026-12-05: **every v1 app runs**, the app owns a `.tns` document, the golden
-corpus is **301 cases**, and 335 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
+corpus is **301 cases**, and 338 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
 deferred past v1 by decision. The entry line now draws the device's maths — boxes,
 stacked shapes, a drawn radical, a caret that can stand inside any shape — and the page
 around it carries the device's own furniture: the `1.1` tab, `*name`, `RAD` + battery
-bar, and its row metrics, all measured off the trial. See the 2026-12-05 entries in
+bar, and its row metrics, all measured off the trial. A page splits into 1–4 panes, and
+`home` opens the device's app picker. See the 2026-12-05 entries in
 `PLAN.md`.
 
 ## Now
@@ -19,8 +20,7 @@ Nothing is in flight.
 
 | # | Item | Size | What "done" means |
 | --- | --- | --- | --- |
-| 1 | **Page layouts (1–4 panes) and the app switcher** | medium | `tab`'s blue legend is `+page`, and the device's Home screen is the app picker. Both are layout over state the shell already holds. |
-| 2 | **Authoring entry rows** | **large** | The last unbuilt part of a document, and the only reverse-engineering job left. Blocked on two things at once: TI's binary expression encoding inside `<sp:entr>`, and the `sp:auth` widget/row table (`Index`, `ID`, `RefCnt`, `fn0`) that addresses the rows. Measured twice: a row authored as plain text opens as an empty page, with and without the `<sp:ctxt …/>` tail. See `docs/spec/tns-format.md`. |
+| 1 | **Authoring entry rows** | **large** | The last unbuilt part of a document, and the only reverse-engineering job left. Blocked on two things at once: TI's binary expression encoding inside `<sp:entr>`, and the `sp:auth` widget/row table (`Index`, `ID`, `RefCnt`, `fn0`) that addresses the rows. Measured twice: a row authored as plain text opens as an empty page, with and without the `<sp:ctxt …/>` tail. See `docs/spec/tns-format.md`. |
 
 ## Close behind, when a capture session runs
 

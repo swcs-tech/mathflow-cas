@@ -522,11 +522,13 @@ What the shell has now:
 | Settings | `doc` opens angle / mode / digits / base; each row cycles and the answers follow |
 | Graphs app | tabs switch app; typing `f(x)` and `enter` plots it; the pad pans, `+`/`−` zoom, `=` does ZoomFit |
 | Analyze | `trace`, `zero`, `min`, `max`, `dy/dx` under the plot |
+| Page layouts | `doc → Settings → Page Layout` cycles 1 → 2 → 3 → 4 as the device does; 2 is the Calculator beside the plot, 4 is the device's 2x2. Both panes are the *same* Calculator and plot, so a split page is layout over state that already exists |
+| App switcher | `home` (keyboard) opens the device's Home screen: Calculator and Graphs open in the focused pane, the rest of the device's apps say they are not built in the status strip |
 | Layout | wide: screen beside keypad · narrow (< 940 px): keypad under the screen, scrolling |
 
 Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
 `shell-graph-analysis.png`, `shell-catalog.png`, `shell-variables.png`,
-`shell-pad-keys.png`, `shell-narrow.png`. The device screens the display was measured
+`shell-pad-keys.png`, `shell-narrow.png`, `shell-two-panes.png` (the 2-pane page). The device screens the display was measured
 against are beside them: `device-page-header.png` (150% zoom) and `device-radical.png`
 (200%, holding `√(x²+2x−5)`, `√2` and `√(1/2)`).
 
@@ -572,12 +574,10 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
    as an **empty page**, so rows are not addressed by their text either. `sp:auth`
    carries the widget and row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page whose
    `sp:auth` does not describe its rows renders none of them.
-2. **Page layouts** (1–4 panes) and the app switcher.
-3. **Page layouts** (1–4 panes) and the app switcher.
 
 **Built since this list was written, and crossed off:** the `menu`/`trig` screens, the
-graph extras (`Intersect`, the trace cursor), and the polish (scrolling history and
-pickers, axis numbers). The progress log above has the evidence for each.
+graph extras (`Intersect`, the trace cursor), the polish (scrolling history and pickers,
+axis numbers), the page layouts (1–4 panes) and the app switcher. The progress log above has the evidence for each.
 
 The pad's layout comes from `fixtures/oracle/screens/keypad-cx2-cas.png` and is
 checked against `Key::ALL` by `pad.rs`'s tests, so a key the handheld has cannot be
@@ -704,6 +704,35 @@ Still open, in the order they will bite:
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-05 — page layouts and the app switcher: the page can be split, and `home`
+  lists the device's apps.** Two screens the shell had never drawn, both of them layout
+  over state that already exists.
+  - **A page is one to four panes** (`doc → Settings → Page Layout`, cycling
+    1 → 2 → 3 → 4 like the device). A split page starts from the pair, so `Layout 2` is
+    the Calculator beside the plot with no further choosing; three panes are one row,
+    four are the device's 2x2. The pane the keys are on is outlined in the accent
+    colour.
+  - **The outline cannot lie.** It is worked out from the screen the keys are on
+    (`apps().iter().position(|app| app.pane() == pane)`), not from a second "focused"
+    field that could disagree with it — the field exists only to say which pane the next
+    choice lands in.
+  - **Both panes share one Calculator and one plot.** That is the honest reading of
+    "layout over state the shell already holds": two Calculator panes are two views of
+    the same history, not two histories. Splitting the state per pane is a different job
+    and is not pretended here.
+  - **The app switcher is the device's Home screen**: `home` opens it, Calculator and
+    Graphs open in the focused pane, and Geometry, Lists & Spreadsheet, Data &
+    Statistics, Notes, Vernier DataQuest and Python answer `"<name> is not built"` in
+    the status strip rather than opening a blank page.
+  - **The page bar moved out of the Calculator pane** into the screen, because it is the
+    page's furniture rather than one app's: a split page draws one bar, as the device
+    does, not one per pane.
+  - **Driven, not assumed.** Screenshotted at 1, 2 and 4 panes and on the Home screen.
+    One harness lesson, recorded because it cost time: a click's y on this window is the
+    *client's*, and the frame is ~30 px above it, so a screenshot's y is not a click's y
+    — the pad's `4` key answering a click meant for `7` is how that was found. Tests 335
+    → **338**.
 
 - **2026-12-05 — the number-format, angle and exponential batches captured; the corpus
   reached 300.** One session against the trial, one Document Setting changed at a time,

@@ -84,6 +84,9 @@ pub enum Pane {
     Graphs,
     /// The function catalog: everything the engine can answer.
     Catalog,
+    /// The app switcher: the device's `home` screen, which picks an app for the
+    /// focused pane.
+    Home,
     /// The document's settings.
     Settings,
     /// The `menu` screen: the algebra commands, a picker like the catalog.
@@ -101,6 +104,110 @@ pub enum Pane {
     Path(DocumentCommand),
     /// A screen a command key opened, which v1 does not implement yet.
     NotBuilt(Screen),
+}
+
+/// An app a page's pane can show.
+///
+/// The device has more (Geometry, Lists & Spreadsheet, Notes, …) but this app runs
+/// two, so a pane is one of them and the app switcher lists the rest as unbuilt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageApp {
+    /// Calculator: the history and the entry line.
+    Calculator,
+    /// Graphs: one plotted function.
+    Graphs,
+}
+
+impl PageApp {
+    /// The screen that shows this app on a one-pane page.
+    #[must_use]
+    pub fn pane(self) -> Pane {
+        match self {
+            PageApp::Calculator => Pane::Scratchpad,
+            PageApp::Graphs => Pane::Graphs,
+        }
+    }
+}
+
+/// How many panes the page shows, and which app each one is.
+///
+/// The device's `doc → Page Layout` splits one page into up to four panes. The apps
+/// behind them are the same two the app already owns, so a split page is layout over
+/// state that exists: both panes read and write the one Calculator and the one plot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// How many panes are shown, 1 to 4.
+    layout: u8,
+    /// What each pane shows; only the first `layout` of these are drawn.
+    apps: [PageApp; 4],
+    /// Which pane the keys go to.
+    focused: usize,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Page {
+            layout: 1,
+            // A page that is split starts from the pair, so `Layout 2` is the
+            // Calculator beside the plot without any further choosing.
+            apps: [
+                PageApp::Calculator,
+                PageApp::Graphs,
+                PageApp::Calculator,
+                PageApp::Graphs,
+            ],
+            focused: 0,
+        }
+    }
+}
+
+impl Page {
+    /// How many panes the page has.
+    #[must_use]
+    pub fn layout(&self) -> usize {
+        usize::from(self.layout)
+    }
+
+    /// The apps of the shown panes, in order.
+    #[must_use]
+    pub fn apps(&self) -> &[PageApp] {
+        &self.apps[..self.layout()]
+    }
+
+    /// Which pane the keys go to.
+    #[must_use]
+    pub fn focused(&self) -> usize {
+        self.focused
+    }
+
+    /// What the focused pane shows.
+    #[must_use]
+    pub fn app(&self) -> PageApp {
+        self.apps[self.focused]
+    }
+
+    /// Splits the page into `layout` panes. A count outside 1–4 is clamped.
+    pub fn set_layout(&mut self, layout: usize) {
+        self.layout = layout.clamp(1, 4) as u8;
+        self.focused = self.focused.min(self.layout() - 1);
+    }
+
+    /// The device's own cycle: 1 → 2 → 3 → 4 → 1.
+    pub fn cycle_layout(&mut self) {
+        self.set_layout(self.layout() % 4 + 1);
+    }
+
+    /// Puts the keys in pane `slot`, ignoring a slot the page does not have.
+    pub fn focus(&mut self, slot: usize) {
+        if slot < self.layout() {
+            self.focused = slot;
+        }
+    }
+
+    /// Shows `app` in the focused pane.
+    pub fn show(&mut self, app: PageApp) {
+        self.apps[self.focused] = app;
+    }
 }
 
 /// The calculator.
@@ -131,6 +238,8 @@ pub struct Calc {
     answer: Option<Number>,
     /// Which entry of the open symbol menu is highlighted.
     prompt_pick: usize,
+    /// The page's panes: how many, which app each shows, and which one has the keys.
+    page: Page,
     /// The document the app owns: its path, its settings and its page.
     document: OpenDocument,
     /// A document action a key asked for, waiting for the shell to run it.
@@ -168,6 +277,7 @@ impl PartialEq for Calc {
             && self.catalog_pick == other.catalog_pick
             && self.answer == other.answer
             && self.prompt_pick == other.prompt_pick
+            && self.page == other.page
             && self.document == other.document
             && self.command == other.command
             && self.path_entry == other.path_entry
@@ -209,6 +319,7 @@ impl Calc {
             catalog_pick: None,
             answer: None,
             prompt_pick: 0,
+            page: Page::default(),
             document: OpenDocument::new(&Settings::default()),
             command: None,
             path_entry: String::new(),
@@ -553,11 +664,13 @@ impl Calc {
             study_calc_value::Base::Octal => "Octal",
             study_calc_value::Base::Hex => "Hexadecimal",
         };
+        let layout = format!("{} pane{}", self.page.layout(), if self.page.layout() == 1 { "" } else { "s" });
         vec![
             ("Angle", angle.to_string()),
             ("Calculation Mode", mode.to_string()),
             ("Display Digits", digits),
             ("Base", base.to_string()),
+            ("Page Layout", layout),
         ]
     }
 
@@ -599,6 +712,14 @@ impl Calc {
                     Base::Hex => Base::Decimal,
                 }
             }
+            // The page's panes are not a document setting: the device keeps them
+            // with the page, and v1 does not author pages into a file.
+            4 => {
+                self.page.cycle_layout();
+                let app = self.page.app();
+                self.show(app.pane());
+                return;
+            }
             _ => {}
         }
         // A setting is part of the document, so changing one changes the document.
@@ -609,7 +730,67 @@ impl Calc {
 
     /// Switches the visible app, which is what the shell's tabs do.
     pub fn show(&mut self, pane: Pane) {
+        // A page app is a pane, not a screen: showing it puts the keys on the
+        // focused pane when that pane already has it, and on the first pane that
+        // does; a page with no such pane gives the focused one that app, because
+        // the keys have to land somewhere.
+        let app = match pane {
+            Pane::Scratchpad => Some(PageApp::Calculator),
+            Pane::Graphs => Some(PageApp::Graphs),
+            _ => None,
+        };
+        if let Some(app) = app {
+            match self.page.apps().iter().position(|slot| *slot == app) {
+                Some(slot) => self.page.focus(slot),
+                None => self.page.show(app),
+            }
+        }
         self.pane = pane;
+    }
+
+    /// The page's panes: how many, which app each shows, and which one has the keys.
+    #[must_use]
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Splits the page into `layout` panes, clamped to what the device offers.
+    pub fn set_layout(&mut self, layout: usize) {
+        self.page.set_layout(layout);
+        let app = self.page.app();
+        self.show(app.pane());
+    }
+
+    /// The apps the device's `home` screen lists, and which of them this app runs.
+    #[must_use]
+    pub fn home_rows(&self) -> Vec<(&'static str, bool)> {
+        vec![
+            ("Calculator", true),
+            ("Graphs", true),
+            ("Geometry", false),
+            ("Lists & Spreadsheet", false),
+            ("Data & Statistics", false),
+            ("Notes", false),
+            ("Vernier DataQuest", false),
+            ("Python", false),
+        ]
+    }
+
+    /// What the app switcher picked. The two apps this build runs open in the
+    /// focused pane; the rest say they are not built rather than opening a blank.
+    pub fn choose_app(&mut self, index: usize) {
+        match index {
+            0 => self.show(Pane::Scratchpad),
+            1 => self.show(Pane::Graphs),
+            other => {
+                let name = self
+                    .home_rows()
+                    .get(other)
+                    .map(|(name, _)| *name)
+                    .unwrap_or("that app");
+                self.status = Some(format!("{name} is not built"));
+            }
+        }
     }
 
     /// What the shell is showing.
@@ -893,6 +1074,7 @@ impl Calc {
                     Screen::Trig => Pane::Trig,
                     // The device keeps its settings under `doc`.
                     Screen::Document => Pane::Settings,
+                    Screen::Home => Pane::Home,
                     other => Pane::NotBuilt(*other),
                 };
             }
@@ -1403,6 +1585,67 @@ mod tests {
             calc.cycle(3);
         }
         assert_eq!(calc.setting_rows()[3], before[3], "base cycles in four");
+    }
+
+    #[test]
+    fn a_page_splits_into_panes_and_clamps() {
+        let mut calc = Calc::new();
+        assert_eq!(calc.page().layout(), 1);
+        // The device's cycle: 1 -> 2 -> 3 -> 4 -> 1.
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            calc.cycle(4);
+            seen.push(calc.page().layout());
+        }
+        assert_eq!(seen, vec![2, 3, 4, 1, 2]);
+        // A count the device does not have is clamped rather than refused.
+        calc.set_layout(9);
+        assert_eq!(calc.page().layout(), 4);
+        calc.set_layout(0);
+        assert_eq!(calc.page().layout(), 1);
+        // A split page starts from the pair, so `Layout 2` is Calculator + Graphs.
+        calc.set_layout(2);
+        assert_eq!(
+            calc.page().apps(),
+            [PageApp::Calculator, PageApp::Graphs]
+        );
+        assert_eq!(
+            calc.setting_rows()[4],
+            ("Page Layout", "2 panes".to_string())
+        );
+    }
+
+    #[test]
+    fn the_keys_follow_the_pane_that_shows_the_app() {
+        let mut calc = Calc::new();
+        calc.set_layout(2);
+        // Both apps are on the page, so showing one moves the keys to its pane
+        // rather than replacing a pane's app.
+        calc.show(Pane::Graphs);
+        assert_eq!(calc.page().focused(), 1);
+        assert_eq!(calc.pane(), Pane::Graphs);
+        calc.show(Pane::Scratchpad);
+        assert_eq!(calc.page().focused(), 0);
+        // One pane, and the app is not on the page: the focused pane becomes it.
+        calc.set_layout(1);
+        calc.show(Pane::Graphs);
+        assert_eq!(calc.page().apps(), [PageApp::Graphs]);
+        assert_eq!(calc.pane(), Pane::Graphs);
+    }
+
+    #[test]
+    fn the_app_switcher_opens_the_two_apps_and_names_the_rest() {
+        let mut calc = Calc::new();
+        calc.press(Key::Home);
+        assert_eq!(calc.pane(), Pane::Home);
+        assert_eq!(calc.home_rows()[0], ("Calculator", true));
+        assert_eq!(calc.home_rows()[2], ("Geometry", false));
+        calc.choose_app(1);
+        assert_eq!(calc.pane(), Pane::Graphs);
+        // An app this build does not run says so instead of opening a blank page.
+        calc.choose_app(2);
+        assert_eq!(calc.pane(), Pane::Graphs);
+        assert_eq!(calc.status(), Some("Geometry is not built"));
     }
 
     #[test]

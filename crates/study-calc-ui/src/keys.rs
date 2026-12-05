@@ -88,6 +88,10 @@ pub const KEYBOARD: &[(&str, HostKey)] = &[
     ("right", HostKey::Device(Key::Right)),
     ("delete", HostKey::Device(Key::Delete)),
     ("backspace", HostKey::Backspace),
+    // The app switcher. The CX II reaches it from `doc`; a desktop keyboard has a
+    // `home` key, so binding it costs nothing and the screen is reachable without
+    // four presses on a menu.
+    ("home", HostKey::Device(Key::Home)),
     // The document. `ctrl+s` is what every desktop app uses, and `ctrl+shift+s`
     // saves under a new name — the device's own `save` key maps to the first.
     (
