@@ -486,6 +486,17 @@ fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 )
             }
             Pane::Settings => format!("{base}   settings"),
+            Pane::Menu | Pane::Trig => {
+                let what = if model.pane() == Pane::Menu {
+                    "menu"
+                } else {
+                    "trig"
+                };
+                format!(
+                    "{what}   {} entries   a row inserts it",
+                    model.picker_rows().len()
+                )
+            }
             Pane::Prompt(prompt) => format!("{base}   {}", prompt.title().to_lowercase()),
             Pane::Path(_) => {
                 let what = match model.pane() {
@@ -583,6 +594,13 @@ fn screen(calc: Signal<Calc>) -> AnyElement {
                     Pane::Prompt(prompt) => prompt_pane(calc, prompt).into_element(),
                     _ => view().into_element(),
                 },
+            )
+            .otherwise(view),
+        )
+        .child(
+            when(
+                move || matches!(calc.get().pane(), Pane::Menu | Pane::Trig),
+                move || picker_pane(calc),
             )
             .otherwise(view),
         )
@@ -873,6 +891,81 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
         .child(
             view().px(px(10.0)).py(px(6.0)).child(
                 text("enter inserts the highlight; esc leaves")
+                    .text_size(px(11.0))
+                    .text_color(move || theme().muted_foreground),
+            ),
+        )
+}
+
+/// The `menu` and `trig` screens: one list, a press to insert.
+///
+/// Both are pickers like the catalog, so they share one drawing: the rows come from
+/// `Picker rows`, which is the model's own list and therefore can never show a name
+/// the engine does not answer.
+fn picker_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let rows = move || {
+        let listing = calc.get().picker_rows();
+        listing
+            .into_iter()
+            .enumerate()
+            .map(|(index, (insert, hint))| {
+                view()
+                    .focusable(false)
+                    .flex_row()
+                    .justify_between()
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(3.0))
+                    .bg(move || theme().background)
+                    .active(|style| style.opacity(0.7))
+                    .on_press(move || {
+                        calc.update(|model| model.pick(index));
+                    })
+                    .child(
+                        text(insert)
+                            .text_size(px(13.0))
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(hint)
+                            .text_size(px(11.0))
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    view()
+        .w(px(430.0))
+        .h(px(560.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .flex_col()
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text(move || {
+                    if calc.get().pane() == Pane::Menu {
+                        "Menu".to_string()
+                    } else {
+                        "Trig".to_string()
+                    }
+                })
+                .text_size(px(13.0)),
+            ),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view()
+                .flex_col()
+                .p(px(4.0))
+                // `dynamic`: the list is remade when the pane changes between menu and
+                // trig, which a plain `children` would freeze.
+                .child(dynamic(rows)),
+        )
+        .child(
+            view().px(px(10.0)).py(px(6.0)).child(
+                text("a row inserts it; esc leaves")
                     .text_size(px(11.0))
                     .text_color(move || theme().muted_foreground),
             ),

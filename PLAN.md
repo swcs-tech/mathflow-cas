@@ -567,8 +567,11 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
    page read from a file is kept as its stored bytes and re-written untouched (a
    save preserves entries this project cannot decode), while a *new* document's page
    is the wrapper with no rows.
-2. **The `menu`/`trig` screens.** Catalog and Settings took their place as the pickers;
-   these are panes over data that already exists.
+2. **The `menu`/`trig` screens — done.** Both are pickers over data a crate already
+   has (`Command::ALL`, and the library's trig family), so neither can offer a name
+   the engine does not answer. Choosing a row inserts the call **with its brackets
+   closed and the cursor inside** — the first version inserted `sin(` and left the
+   line one character from a syntax error. `menus.rs` holds the rows and the tests.
 3. **Page layouts** (1–4 panes) and the app switcher.
 4. **Graph extras**: `Intersect` (needs a second function) and a trace cursor the pad
    moves, rather than reading the middle of the view.

@@ -13,6 +13,7 @@ pub mod document;
 pub mod graph;
 pub mod keys;
 pub mod mathbox;
+pub mod menus;
 pub mod pad;
 mod shell;
 

@@ -79,6 +79,10 @@ pub enum Pane {
     Catalog,
     /// The document's settings.
     Settings,
+    /// The `menu` screen: the algebra commands, a picker like the catalog.
+    Menu,
+    /// The `trig` screen: the trigonometry functions.
+    Trig,
     /// A symbol menu a key asked for, waiting for a choice.
     Prompt(Prompt),
     /// A file path being typed, for opening or saving.
@@ -417,6 +421,49 @@ impl Calc {
         });
     }
 
+    /// The `menu` screen's rows, in the device's own command order.
+    #[must_use]
+    pub fn menu_rows(&self) -> Vec<(String, String)> {
+        crate::menus::menu()
+            .into_iter()
+            .map(|entry| (entry.insert, entry.hint))
+            .collect()
+    }
+
+    /// The `trig` screen's rows.
+    #[must_use]
+    pub fn trig_rows(&self) -> Vec<(String, String)> {
+        crate::menus::trig()
+            .into_iter()
+            .map(|entry| (entry.insert, entry.hint))
+            .collect()
+    }
+
+    /// The rows of whichever picker is open, so the shell draws one list.
+    #[must_use]
+    pub fn picker_rows(&self) -> Vec<(String, String)> {
+        match self.pane {
+            Pane::Menu => self.menu_rows(),
+            Pane::Trig => self.trig_rows(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Inserts the row a picker lists at `row` and leaves the picker.
+    ///
+    /// The call goes in **with its brackets closed** and the cursor between them, so
+    /// choosing `sin` and typing `30` gives `sin(30)` rather than `sin(30` — a menu
+    /// that leaves the line one character from a syntax error is a menu that makes
+    /// work for the user.
+    pub fn pick(&mut self, row: usize) {
+        let rows = self.picker_rows();
+        if let Some((insert, _)) = rows.get(row) {
+            self.keypad.apply(&Action::Insert(format!("{insert})")));
+            self.keypad.apply(&Action::Move(Motion::Left));
+            self.pane = Pane::Scratchpad;
+        }
+    }
+
     /// What has been typed into the catalog's filter.
     #[must_use]
     pub fn catalog_search(&self) -> &str {
@@ -670,7 +717,9 @@ impl Calc {
                     self.pane = Pane::Scratchpad;
                     match picked {
                         Some(name) => {
-                            self.keypad.apply(&Action::Insert(format!("{name}(")));
+                            // Closed brackets with the cursor inside, as `pick` does.
+                            self.keypad.apply(&Action::Insert(format!("{name}()")));
+                            self.keypad.apply(&Action::Move(Motion::Left));
                             Action::Insert(name)
                         }
                         None => Action::Ignored,
@@ -771,6 +820,8 @@ impl Calc {
                 self.pane = match screen {
                     Screen::Variables => Pane::Variables,
                     Screen::Catalog => Pane::Catalog,
+                    Screen::Menu => Pane::Menu,
+                    Screen::Trig => Pane::Trig,
                     // The device keeps its settings under `doc`.
                     Screen::Document => Pane::Settings,
                     other => Pane::NotBuilt(*other),
@@ -1342,9 +1393,74 @@ mod tests {
         let mut calc = Calc::new();
         assert_eq!(calc.pane(), Pane::Scratchpad);
         calc.press(Key::Menu);
-        assert_eq!(calc.pane(), Pane::NotBuilt(Screen::Menu));
+        assert_eq!(calc.pane(), Pane::Menu, "menu is a screen now, not a gap");
         calc.press(Key::Escape);
         assert_eq!(calc.pane(), Pane::Scratchpad);
+    }
+
+    #[test]
+    fn the_menu_screen_offers_every_command_and_picking_one_inserts_a_call() {
+        let mut calc = Calc::with_cas(None);
+        calc.press(Key::Menu);
+        let rows = calc.picker_rows();
+        assert_eq!(rows.len(), study_calc_cas::Command::ALL.len());
+        // Picking a row inserts its call and leaves the screen, with the cursor
+        // inside the brackets — the catalog's own rule.
+        calc.pick(0);
+        // Closed brackets, cursor between them: the row inserts `simplify()` and the
+        // caret sits inside, so typing the argument finishes the call.
+        assert_eq!(calc.entry(), format!("{})", rows[0].0));
+        assert_eq!(calc.cursor(), calc.entry().chars().count() - 1);
+        assert_eq!(calc.pane(), Pane::Scratchpad);
+    }
+
+    #[test]
+    fn the_trig_screen_offers_the_trig_functions() {
+        let mut calc = Calc::with_cas(None);
+        calc.press(Key::Trig);
+        assert_eq!(calc.pane(), Pane::Trig);
+        let rows = calc.picker_rows();
+        assert!(rows.iter().any(|(insert, _)| insert == "sin("));
+        calc.pick(
+            rows.iter()
+                .position(|(insert, _)| insert == "sin(")
+                .expect("sin is listed"),
+        );
+        assert_eq!(calc.entry(), "sin()");
+        assert_eq!(calc.cursor(), 4, "the cursor is inside the brackets");
+    }
+
+    #[test]
+    fn a_picked_call_is_one_argument_from_evaluating() {
+        // The failure this catches: a row that inserts `sin(` leaves the line one
+        // bracket short, and pressing enter then answers a syntax error.
+        let mut calc = Calc::with_cas(None);
+        calc.press(Key::Trig);
+        let row = calc
+            .picker_rows()
+            .iter()
+            .position(|(insert, _)| insert == "sin(")
+            .expect("sin is listed");
+        calc.pick(row);
+        for key in [Key::Num3, Key::Num0] {
+            calc.press(key);
+        }
+        assert_eq!(calc.entry(), "sin(30)");
+        calc.press(Key::Enter);
+        let answer = calc.history().last().expect("a row").clone();
+        assert!(!answer.failed, "sin(30) failed: {}", answer.output);
+        // Radians is the document's default, so the answer is the decimal; what
+        // matters here is that the call the menu inserted evaluated at all.
+        assert_eq!(answer.output, "-0.988031624093");
+    }
+
+    #[test]
+    fn picking_past_the_end_does_nothing() {
+        let mut calc = Calc::with_cas(None);
+        calc.press(Key::Menu);
+        calc.pick(999);
+        assert_eq!(calc.entry(), "");
+        assert_eq!(calc.pane(), Pane::Menu, "the screen stays open");
     }
 
     #[test]
