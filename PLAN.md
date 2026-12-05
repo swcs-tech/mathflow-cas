@@ -425,14 +425,16 @@ renders every row identically**. Screenshots:
 So the acceptance line *"a file saved by us opens in the real CX II software"* is
 **met**. What remains is smaller than what was already done:
 
-1. **Authoring a card body.** `Problem1.xml` now expands cleanly but does not
-   compress back to its stored bytes (6489 → 7713 → 6479); the tag dictionary is
-   solved and the residue is one name-delimiter rule (`<` following an escaped open
-   tag). Reads are unaffected, `Document.xml` round-trips byte for byte, and a
-   Calculator document needs only `Document.xml`. This is the top P5 item and the
-   only one that touches authored content.
-2. **A document written from new content** (not from a re-encoded existing one) has
-   not been tried. Everything so far rewrites text that came out of a real file.
+1. ~~**Authoring a card body.**~~ **Closed 2026-12-05, for text rows.** The card's
+   payload elements are opaque bytes, so `Problem1.xml` round-trips byte for byte
+   (6489 → 11800 → 6489), and a page we build from the measured skeleton plus our own
+   `<sp:erow>`s opens in the software and shows the rows. What is left is a row whose
+   *value* the device keeps binary (a surd, a boolean, a matrix, an approximate float),
+   and the page's binary widget tree, which is still copied rather than written. See
+   `docs/spec/tns-format.md` and the 2026-12-05 log entries.
+2. ~~**A document written from new content** has not been tried.~~ **Tried
+   2026-12-05**: `cargo run -p study-calc-tns --example author-row` writes a page from
+   new content (one row of ours) and the software opens it.
 3. **The binary-token question also explains the CRC**, which is why the
    measured number never matched: TI computes it over the *logical* document, whose
    binary tokens (`<swver> 0xF5 0xD4 0xD0 0xD2 0x59 0xA2 0xFF SE CAS Win`) expand to real text.
@@ -524,6 +526,7 @@ What the shell has now:
 | Analyze | `trace`, `zero`, `min`, `max`, `dy/dx` under the plot |
 | Page layouts | `doc → Settings → Page Layout` cycles 1 → 2 → 3 → 4 as the device does; 2 is the Calculator beside the plot, 4 is the device's 2x2. Both panes are the *same* Calculator and plot, so a split page is layout over state that already exists |
 | App switcher | `home` (keyboard) opens the device's Home screen: Calculator and Graphs open in the focused pane, the rest of the device's apps say they are not built in the status strip |
+| Document | save/open a real `.tns`; **a page we author carries the history as rows** (measured 2026-12-05: the software renders `sp:entr`/`sp:disp` as stored), so a saved file opens on the device showing what it computed. Rows whose answer is not ASCII are left out, and a page *opened* from a file keeps its own rows untouched |
 | Layout | wide: screen beside keypad · narrow (< 940 px): keypad under the screen, scrolling |
 
 Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
@@ -667,7 +670,7 @@ unzip, list entries, DES-decrypt with the published keys, diff the XML.
 | --- | --- | --- |
 | Giac ≠ Nspire CAS output forms | fidelity gap in simplify/factor ordering | normaliser + equivalence tests, curated golden set |
 | libgiac on Windows | build/ABI pain | subprocess backend; FFI later if needed |
-| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **closed 2026-12-04**: container, cipher and `TIXC` all byte-verified, the CRC is not validated, and a file written by us opens in the Student Software. Left: authored card bodies (the name-delimiter rule) |
+| `.tns` per-app XML undocumented (Luna covers only Notes/Lua/Python) | save/load of Calculator and Graphs pages | **closed 2026-12-04**: container, cipher and `TIXC` all byte-verified, the CRC is not validated, and a file written by us opens in the Student Software. Left: the card's binary *values* and widget tree; text rows are authored |
 | no framework does 2D-math typesetting (fractions, radicals, superscripts) | entry line and history are on us | own math layout in `study-calc-ui`, driven by the parsed AST |
 | NSH 0.8 is young (599 crates, thin docs, pre-1.0) | API churn breaks `study-calc-ui` | pinned `0.8`, `study-calc-ui` is the only crate importing it, `Cargo.lock` committed, goldens live below the UI |
 | NSH's Rust-only app path is less travelled than its TSX path | a missing widget forces hand-rolled views | spike proved canvas, text, buttons, theme, layout and press all work from Rust; the widgets we need are views we own anyway |
@@ -697,7 +700,7 @@ Still open, in the order they will bite:
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
-| `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | **re-measured 2026-12-05: the card is binary, not `TIXC` text** — its `sp:entr` content holds a literal `0x3C`, and reading it as text invents 19 names the device never wrote, with `sp:auth` using escape ids up to `0x25` that nothing in the file registers. So this is not a name-delimiter puzzle at all: it is TI's binary card format (widget tree + value payloads), undecoded. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
+| ~~`Problem1.xml`'s card body expands cleanly but does not compress back~~ | **closed 2026-12-05.** The card is binary, not `TIXC` text — its `sp:entr` holds a literal `0x3C`, and reading it as text invents names the device never wrote. Treating `sp:auth`, `sp:entr`, `sp:exct`, `sp:disp` and `sp:full` as opaque bytes makes the card round-trip byte for byte (6489 → 11800 → 6489), and a page we author with rows opens in the software. Left: the *values* it keeps binary (surds, booleans, matrices, approximate floats) and the widget tree, both undecoded |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | The exact radian trig table, and the *unexpanded* surd form the device prints | both measured 2026-12-05: `arcsin(1)` in Radian is `π/2` and `sin(π/12)` is `(√3−1)·√2/4`, where we answer `1.57079632679` and `sin(π / 12)`. So the table is not degrees-only, and the printed form is a product of surds rather than an expanded sum |
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
@@ -2081,10 +2084,11 @@ they are worth taking, rewritten whenever one closes. The plan itself keeps only
 is *contentious* or *measured*, so it cannot drift out of date the way a to-do list in
 a design document always does.
 
-What is true today: **every v1 app runs**, and the app owns a document. The remaining
-work is one large reverse-engineering job (authoring entry rows), two medium ones
-(page layouts, app switcher), and a handful of small ones (fixture batches, the
-`Intersect` stepping, the keypad's row/column table).
+What is true today: **every v1 app runs**, the app owns a document, the page splits
+into panes, `home` is the app switcher, and a document we author with rows opens in the
+real software. The remaining work is one medium reverse-engineering job (a row whose
+value is binary), one large one (the card's binary widget tree), and the leftovers the
+oracle sheet names.
 
 **P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are
 post-v1, and `study-calc-stats` has no crate.
