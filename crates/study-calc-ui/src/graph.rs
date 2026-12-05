@@ -21,6 +21,8 @@ pub enum Analysis {
     Maximum,
     /// The slope at the middle of the view, the device's `dy/dx`.
     Slope,
+    /// Where the two plotted functions cross, which is the device's `Intersect`.
+    Intersect,
 }
 
 /// The graph page.
@@ -28,6 +30,15 @@ pub enum Analysis {
 pub struct Graph {
     /// The plotted expression, once the user has entered one.
     pub curve: Option<Expr>,
+    /// The second plotted expression, which `Intersect` needs.
+    pub second: Option<Expr>,
+    /// Which of the two the entry line writes: `0` is `f1`, `1` is `f2`.
+    pub editing: usize,
+    /// Where the trace cursor is, once the user has moved it.
+    ///
+    /// `None` is the device's starting position, the middle of the view; a number is
+    /// where the pad has since moved it.
+    pub trace: Option<f64>,
     /// The visible rectangle.
     pub window: Window,
     /// Why the last entry was refused, if it was.
@@ -38,6 +49,9 @@ impl Default for Graph {
     fn default() -> Self {
         Graph {
             curve: None,
+            second: None,
+            editing: 0,
+            trace: None,
             window: Window::standard(),
             error: None,
         }
@@ -84,10 +98,68 @@ impl Graph {
             .map(|expression| Curve::new(expression, *settings))
     }
 
+    /// The second curve, when one is plotted.
+    #[must_use]
+    pub fn second_curve_for(&self, settings: &Settings) -> Option<Curve<'_>> {
+        self.second
+            .as_ref()
+            .map(|expression| Curve::new(expression, *settings))
+    }
+
+    /// Plots `input` into the slot the entry line is editing.
+    pub fn set_edited(&mut self, input: &str) -> Result<(), String> {
+        if self.editing == 1 {
+            self.set_second(input)
+        } else {
+            self.set_curve(input)
+        }
+    }
+
+    /// Plots `input` as `f2(x)`.
+    pub fn set_second(&mut self, input: &str) -> Result<(), String> {
+        match parse(input) {
+            Ok(expression) => {
+                self.second = Some(expression);
+                self.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// Switches the entry line between `f1` and `f2`.
+    pub fn switch_slot(&mut self) {
+        self.editing = 1 - self.editing.min(1);
+    }
+
+    /// Moves the trace cursor by `steps` hundredths of the view's width.
+    ///
+    /// The first move starts from the middle, which is where the device's own trace
+    /// begins, so the pad never jumps to an edge on its first press.
+    pub fn move_trace(&mut self, steps: f64) {
+        let width = self.window.width();
+        let middle = (self.window.x_min + self.window.x_max) / 2.0;
+        let from = self.trace.unwrap_or(middle);
+        let to = (from + width * steps / 100.0).clamp(self.window.x_min, self.window.x_max);
+        self.trace = Some(to);
+    }
+
     /// `count` points across the window, `None` where the function has no value.
     #[must_use]
     pub fn points(&self, settings: &Settings, count: usize) -> Vec<Option<Point>> {
         match self.curve_for(settings) {
+            Some(curve) => sample(&curve, &self.window, count),
+            None => Vec::new(),
+        }
+    }
+
+    /// The second curve's points, for the plot.
+    #[must_use]
+    pub fn second_points(&self, settings: &Settings, count: usize) -> Vec<Option<Point>> {
+        match self.second_curve_for(settings) {
             Some(curve) => sample(&curve, &self.window, count),
             None => Vec::new(),
         }
@@ -131,7 +203,8 @@ impl Graph {
         let (from, to) = (self.window.x_min, self.window.x_max);
         match what {
             Analysis::Trace => {
-                let x = (from + to) / 2.0;
+                // Where the pad has moved the cursor, or the middle of the view.
+                let x = self.trace.unwrap_or((from + to) / 2.0).clamp(from, to);
                 match curve.at(x) {
                     Some(y) => Ok(format!("f({}) = {}", number(x), number(y))),
                     None => Err(format!("no value at x = {}", number(x))),
@@ -157,6 +230,17 @@ impl Graph {
                 )),
                 Err(_) => Err("no maximum in view".to_string()),
             },
+            Analysis::Intersect => {
+                let Some(second) = self.second_curve_for(settings) else {
+                    return Err(
+                        "Intersect needs a second function: press tab and plot f2".to_string()
+                    );
+                };
+                match find_crossing(&curve, &second, from, to) {
+                    Some(x) => Ok(format!("intersection at x = {}", number(x))),
+                    None => Err("no intersection in view".to_string()),
+                }
+            }
             Analysis::Slope => {
                 let x = (from + to) / 2.0;
                 match study_calc_graph::derivative(&curve, x) {
@@ -172,6 +256,35 @@ impl Graph {
         let points = self.points(settings, 400);
         self.window = study_calc_graph::fit(&self.window, &points);
     }
+}
+
+/// A crossing of two curves inside `[from, to]`: the first sign change, bisected.
+///
+/// [`study_calc_graph::intersect`] needs a *bracket* — a change of sign between its
+/// two ends — and a view can hold several crossings while both ends sit on the same
+/// side (`x^2` and `x+2` over the standard window are both positive at ±10). So the
+/// view is scanned first, exactly as [`find_zero`] does for one curve.
+fn find_crossing(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
+    const STEPS: usize = 200;
+    let gap = |x: f64| match (first.at(x), second.at(x)) {
+        (Some(a), Some(b)) => Some(a - b),
+        _ => None,
+    };
+    let mut previous = (from, gap(from)?);
+    for index in 1..=STEPS {
+        let x = from + (to - from) * index as f64 / STEPS as f64;
+        let Some(value) = gap(x) else {
+            continue;
+        };
+        if value == 0.0 {
+            return Some(x);
+        }
+        if (previous.1 < 0.0) != (value < 0.0) {
+            return study_calc_graph::intersect(first, second, previous.0, x).ok();
+        }
+        previous = (x, value);
+    }
+    None
 }
 
 /// A zero inside `[from, to]`: the first sign change, bisected.
@@ -362,5 +475,88 @@ mod tests {
         graph.zoom_fit(&settings());
         // `x^2` over the standard x range reaches 100, well past the default 6.7.
         assert!(graph.window.y_max > before);
+    }
+
+    #[test]
+    fn intersect_needs_a_second_function_and_then_finds_the_crossing() {
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("f1");
+        // Without f2 there is nothing to intersect, and the message says what to do.
+        let error = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect_err("needs f2");
+        assert!(error.contains("second function"), "{error}");
+
+        graph.set_second("x+2").expect("f2");
+        // x^2 = x+2 at x = 2 and x = -1; the view is [-10,10], so the first crossing
+        // the scan meets is the leftmost one.
+        let answer = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(
+            answer.contains("x = -1") || answer.contains("x = -0.999"),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn intersect_through_the_entry_line_finds_a_real_crossing() {
+        // The exact path the app takes: plot f1, switch slot, plot f2, intersect.
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_edited("x^2").expect("f1");
+        graph.switch_slot();
+        graph.set_edited("x+2").expect("f2");
+        assert!(graph.curve.is_some() && graph.second.is_some());
+        let answer = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(
+            answer.contains("x = -1") || answer.contains("x = -0.99"),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn the_entry_line_writes_whichever_slot_tab_selected() {
+        let mut graph = Graph::new();
+        graph.set_edited("x").expect("f1");
+        assert!(graph.curve.is_some());
+        assert!(graph.second.is_none());
+
+        graph.switch_slot();
+        graph.set_edited("2x").expect("f2");
+        assert!(graph.second.is_some(), "tab made the line write f2");
+        graph.switch_slot();
+        graph.set_edited("x^3").expect("f1 again");
+        assert!(graph.second.is_some(), "f2 is kept when the slot changes");
+    }
+
+    #[test]
+    fn the_trace_cursor_starts_in_the_middle_and_the_steps_move_it() {
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_curve("x").expect("plots");
+        // Nothing moved: the trace reads the middle, as the device does.
+        let middle = graph.analyse(&settings, Analysis::Trace).expect("traces");
+        assert!(middle.contains("f(0)"), "{middle}");
+
+        // One step is a hundredth of the view: the standard window is 20 wide, so
+        // the cursor lands at 0.2.
+        graph.trace = Some(0.0);
+        graph.move_trace(1.0);
+        let moved = graph.analyse(&settings, Analysis::Trace).expect("traces");
+        assert!(moved.contains("f(0.2)"), "{moved}");
+    }
+
+    #[test]
+    fn the_trace_cursor_stops_at_the_edges() {
+        let mut graph = Graph::new();
+        graph.trace = Some(graph.window.x_max - 0.01);
+        for _ in 0..10 {
+            graph.move_trace(1.0);
+        }
+        assert_eq!(graph.trace, Some(graph.window.x_max));
     }
 }

@@ -414,6 +414,11 @@ impl Calc {
 
     /// Runs one of the Analyze menu's commands on the plot.
     pub fn analyse(&mut self, what: Analysis) {
+        // A trace puts a cursor on the plot, starting where the device's does: the
+        // middle of the view. Without this the arrows would have nothing to move.
+        if what == Analysis::Trace && self.graph.trace.is_none() {
+            self.graph.trace = Some((self.graph.window.x_min + self.graph.window.x_max) / 2.0);
+        }
         let settings = self.settings;
         self.analysis = Some(match self.graph.analyse(&settings, what) {
             Ok(answer) => answer,
@@ -761,22 +766,47 @@ impl Calc {
         }
         // The Graphs app reads the pad differently: `enter` plots what is typed and
         // the four-way pad moves the view.
+        //
+        // **The entry line wins while it has text.** `+`, `−` and `=` zoom the view
+        // when the line is empty, but `x+2` and `x^2-1` are functions a user has to be
+        // able to type — measured: with the zoom binding winning, `+` vanished and the
+        // plot became `x2`, a name, not a function.
         if self.pane == Pane::Graphs {
+            let typing = !self.entry().is_empty();
             return match key {
                 Key::Enter => {
                     let input = self.entry();
-                    let plotted = self.graph.set_curve(&input).is_ok();
+                    // The line writes whichever slot `tab` selected, so `f2` is
+                    // reachable without a second text field.
+                    let plotted = self.graph.set_edited(&input).is_ok();
                     if plotted {
                         self.keypad.apply(&Action::Clear);
                     }
                     Action::Evaluate
                 }
+                Key::Tab => {
+                    self.graph.switch_slot();
+                    Action::Ignored
+                }
+                // Everything is typing while there is text: the line is how a
+                // function is entered, so the keys that write it must keep working.
+                _ if typing => self.keypad.press(key),
+                // With the line empty the pad is the view's: arrows move the trace
+                // cursor once one is on screen, and pan the window before that.
                 Key::Left => {
-                    self.graph.pan(-0.1, 0.0);
+                    if self.graph.trace.is_some() {
+                        self.graph.move_trace(-1.0);
+                    } else {
+                        self.graph.pan(-0.1, 0.0);
+                    }
                     Action::Ignored
                 }
                 Key::Right => {
-                    self.graph.pan(0.1, 0.0);
+                    if self.graph.trace.is_some() {
+                        self.graph.move_trace(1.0);
+                    } else {
+                        self.graph.pan(0.1, 0.0);
+                    }
                     Action::Ignored
                 }
                 Key::Up => {
@@ -799,13 +829,11 @@ impl Calc {
                     self.graph.zoom_fit(&self.settings);
                     Action::Ignored
                 }
-                // Everything else is still typing: the line is how a function is
-                // entered, so the keys that write it must keep working here.
                 _ => self.keypad.press(key),
             };
         }
         // The pad's `save` key prints its own legend on the device, and saving is
-        // the one thing it can mean.
+        // the one thing it can mean. It asks; the shell owns the file dialog.
         if key == Key::Save {
             self.command = Some(DocumentCommand::Save);
         }
@@ -1396,6 +1424,85 @@ mod tests {
         assert_eq!(calc.pane(), Pane::Menu, "menu is a screen now, not a gap");
         calc.press(Key::Escape);
         assert_eq!(calc.pane(), Pane::Scratchpad);
+    }
+
+    #[test]
+    fn a_function_with_an_operator_can_be_typed_on_the_graph_page() {
+        // The bug this pins: `+`, `-` and `=` zoom the view when the line is empty,
+        // and with those bindings winning the function `x+2` became `x2` — a name,
+        // not a function. The line wins while it has text.
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        for key in [Key::Letter('x'), Key::Plus, Key::Num2] {
+            calc.press(key);
+        }
+        assert_eq!(calc.entry(), "x+2");
+        calc.press(Key::Enter);
+        assert!(calc.graph().curve.is_some(), "x+2 plotted");
+    }
+
+    #[test]
+    fn with_an_empty_line_the_pad_still_zooms_the_graph() {
+        // And the other half: an empty line means the pad belongs to the view.
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        let before = calc.graph().window.width();
+        calc.press(Key::Plus);
+        assert!(calc.graph().window.width() < before, "`+` zoomed in");
+        assert_eq!(calc.entry(), "", "and typed nothing");
+    }
+
+    #[test]
+    fn tab_plots_a_second_function_and_intersect_needs_it() {
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        // f1
+        for key in [Key::Letter('x'), Key::Power, Key::Num2, Key::Enter] {
+            calc.press(key);
+        }
+        // Intersect without f2 says what to do, rather than failing silently.
+        calc.analyse(Analysis::Intersect);
+        assert!(
+            calc.analysis()
+                .unwrap_or_default()
+                .contains("second function"),
+            "{:?}",
+            calc.analysis()
+        );
+
+        // f2, then the crossing.
+        calc.press(Key::Tab);
+        for key in [Key::Letter('x'), Key::Plus, Key::Num2, Key::Enter] {
+            calc.press(key);
+        }
+        assert!(calc.graph().second.is_some(), "tab made enter write f2");
+        calc.analyse(Analysis::Intersect);
+        let answer = calc.analysis().unwrap_or_default().to_string();
+        assert!(answer.contains("x = -1"), "{answer}");
+    }
+
+    #[test]
+    fn a_trace_cursor_starts_in_the_middle_and_the_arrows_move_it() {
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        for key in [Key::Letter('x'), Key::Enter] {
+            calc.press(key);
+        }
+        calc.analyse(Analysis::Trace);
+        assert_eq!(
+            calc.graph().trace,
+            Some(0.0),
+            "the middle of the standard window"
+        );
+        calc.press(Key::Right);
+        assert_eq!(calc.graph().trace, Some(0.2));
+        // And the trace reads where the cursor is, not the middle.
+        calc.analyse(Analysis::Trace);
+        assert!(
+            calc.analysis().unwrap_or_default().contains("f(0.2)"),
+            "{:?}",
+            calc.analysis()
+        );
     }
 
     #[test]

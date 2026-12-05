@@ -1096,6 +1096,10 @@ fn plot(calc: Signal<Calc>) -> Painter {
     let model = calc.get();
     let window = model.graph().window;
     let points = model.graph().points(model.settings(), 700);
+    // The second function and the trace cursor: both are part of the page's state,
+    // so the plot only ever draws what the model says.
+    let second = model.graph().second_points(model.settings(), 700);
+    let trace = model.graph().trace;
 
     let across = |x: f64| ((x - window.x_min) / window.width() * f64::from(PLOT_W)) as f32;
     let down = |y: f64| ((window.y_max - y) / window.height() * f64::from(PLOT_H)) as f32;
@@ -1103,6 +1107,7 @@ fn plot(calc: Signal<Calc>) -> Painter {
     let grid = rgb(0xd8dbe0);
     let axis = rgb(0x9aa0a8);
     let ink = rgb(0x1f6feb);
+    let cursor = rgb(0xe0563a);
 
     let mut painter = Painter::new()
         .fill_color(rgb(0xffffff))
@@ -1154,6 +1159,38 @@ fn plot(calc: Signal<Calc>) -> Painter {
         };
         drawing = true;
     }
+    painter = painter
+        .stroke()
+        .stroke_color(cursor)
+        .line_width(1.0)
+        .begin_path();
+    // The second curve, so `Intersect` has something visible to talk about.
+    if !second.is_empty() {
+        let mut drawing = false;
+        for point in second.iter().flatten() {
+            let (x, y) = (across(point.x), down(point.y));
+            if !x.is_finite() || !y.is_finite() {
+                drawing = false;
+                continue;
+            }
+            painter = if drawing {
+                painter.line_to(x, y)
+            } else {
+                painter.move_to(x, y)
+            };
+            drawing = true;
+        }
+        painter = painter
+            .stroke()
+            .stroke_color(cursor)
+            .line_width(1.5)
+            .begin_path();
+    }
+    // The trace cursor: a vertical line where it stands.
+    if let Some(x) = trace {
+        let at = across(x);
+        painter = painter.move_to(at, 0.0).line_to(at, PLOT_H);
+    }
     painter.stroke()
 }
 
@@ -1176,6 +1213,7 @@ fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                         ("min", Analysis::Minimum),
                         ("max", Analysis::Maximum),
                         ("dy/dx", Analysis::Slope),
+                        ("intersect", Analysis::Intersect),
                     ]
                     .into_iter()
                     .map(|(label, what)| {

@@ -573,8 +573,11 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
    closed and the cursor inside** — the first version inserted `sin(` and left the
    line one character from a syntax error. `menus.rs` holds the rows and the tests.
 3. **Page layouts** (1–4 panes) and the app switcher.
-4. **Graph extras**: `Intersect` (needs a second function) and a trace cursor the pad
-   moves, rather than reading the middle of the view.
+4. **Graph extras — done.** `Intersect` is in the Analyze bar and needs `f2`, which
+   `tab` reaches: the entry line writes whichever slot is selected. The trace cursor is
+   a vertical line the pad moves once a trace is showing. Driving it found a real bug:
+   in the Graphs pane `+`, `−` and `=` zoom, so `x+2` could not be typed at all — the
+   line now wins while it has text, and the pad keeps the view when it does not.
 5. **Polish**: the history does not scroll beyond ten rows inside the pane, the catalog
    shows its first 40 matches without a scroll view, and the axis ticks on the plot
    carry no numbers.
