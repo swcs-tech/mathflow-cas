@@ -47,6 +47,13 @@ use crate::graph::{Analysis, Graph};
 use study_calc_keypad::{Action, Delete, Key, Modifiers, Motion, Prompt, Screen, State};
 use study_calc_value::{format, Number, NumberMode, Settings};
 
+/// How many history rows the screen pane holds.
+///
+/// One number, in one place: the pane's height and the scroll's own limit are the
+/// same fact, and two constants that disagree is a history that scrolls past what is
+/// drawn.
+pub const VISIBLE_ROWS: usize = 10;
+
 /// One completed line: what was typed, and what came back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -389,9 +396,23 @@ impl Calc {
 
     /// The rows the screen should draw, oldest first, after scrolling.
     #[must_use]
+    /// Every history row, which is what the scroll view draws.
+    ///
+    /// `visible` is the ten-row window the *keyboard* scrolling moves through; the
+    /// pane itself scrolls, so it shows all of them.
+    pub fn history_all(&self) -> &[Row] {
+        &self.history
+    }
+
+    /// The history window the pad's up/down scrolls through.
+    #[must_use]
     pub fn visible(&self) -> &[Row] {
+        // At most a pane's worth: the window starts at `scroll` and runs to the
+        // newest row, capped at what the pane draws. Without the cap the "window" is
+        // whatever is left of the history, which is not a window.
         let start = self.scroll.min(self.history.len());
-        &self.history[start..]
+        let end = (start + VISIBLE_ROWS).min(self.history.len());
+        &self.history[start..end]
     }
 
     /// The document's variables.
@@ -860,7 +881,7 @@ impl Calc {
             Action::NotModelled("history recall") => match key {
                 Key::Up => self.scroll = self.scroll.saturating_sub(1),
                 Key::Down => {
-                    let room = self.history.len().saturating_sub(10);
+                    let room = self.history.len().saturating_sub(VISIBLE_ROWS);
                     self.scroll = (self.scroll + 1).min(room);
                 }
                 _ => {}
@@ -931,7 +952,7 @@ impl Calc {
         self.document.changed = true;
         self.keypad.apply(&Action::Clear);
         // Keep the newest line in view.
-        self.scroll = self.history.len().saturating_sub(10);
+        self.scroll = self.history.len().saturating_sub(VISIBLE_ROWS);
         self.pane = Pane::Scratchpad;
     }
 
@@ -1424,6 +1445,51 @@ mod tests {
         assert_eq!(calc.pane(), Pane::Menu, "menu is a screen now, not a gap");
         calc.press(Key::Escape);
         assert_eq!(calc.pane(), Pane::Scratchpad);
+    }
+
+    #[test]
+    fn the_history_keeps_every_row_and_the_pad_scrolls_a_window_of_them() {
+        // Two facts that used to be one: the pane shows everything (it scrolls), and
+        // the pad's up/down moves a ten-row window through it.
+        let mut calc = Calc::with_cas(None);
+        for line in [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
+        ] {
+            calc.insert(line);
+            calc.press(Key::Enter);
+        }
+        assert_eq!(calc.history_all().len(), 12, "nothing is dropped");
+        assert_eq!(calc.visible().len(), crate::calc::VISIBLE_ROWS);
+
+        // The newest line is in view after a computation.
+        assert!(calc.visible().last().expect("a row").input.contains("12"));
+
+        // Scrolling back stops at the top rather than running off it.
+        for _ in 0..20 {
+            calc.press(Key::Up);
+        }
+        assert!(calc
+            .visible()
+            .first()
+            .expect("a row")
+            .input
+            .starts_with('1'));
+        assert_eq!(calc.visible().len(), crate::calc::VISIBLE_ROWS);
+    }
+
+    #[test]
+    fn scrolling_down_stops_at_the_newest_row() {
+        let mut calc = Calc::with_cas(None);
+        for line in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"] {
+            calc.insert(line);
+            calc.press(Key::Enter);
+        }
+        for _ in 0..20 {
+            calc.press(Key::Down);
+        }
+        // Eleven rows and a ten-row window: at most one row of scroll.
+        assert_eq!(calc.visible().len(), crate::calc::VISIBLE_ROWS);
+        assert!(calc.visible().last().expect("a row").input.contains("11"));
     }
 
     #[test]

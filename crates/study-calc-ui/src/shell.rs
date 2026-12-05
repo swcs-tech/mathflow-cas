@@ -634,19 +634,22 @@ fn scratchpad(calc: Signal<Calc>) -> AnyElement {
         .border_1()
         .border_color(move || theme().border)
         .child(
-            view()
-                .flex_col()
-                .w_full()
-                .h(px(470.0))
-                .py(px(6.0))
-                // The history is the one dynamic list on the screen; `each` keeps
-                // a row's nodes when its key is unchanged, so typing does not
-                // rebuild every line.
-                .child(each(
-                    move || calc.get().visible().to_vec(),
-                    |row: &Row| (row.input.clone(), row.output.clone()),
-                    |row, _index| history_row(row.get()),
-                )),
+            // A scroll view, not a list capped at ten rows: the device's own history
+            // scrolls, and a user who cannot reach an answer they just computed has
+            // lost it.
+            scroll().w_full().h(px(470.0)).child(
+                view()
+                    .flex_col()
+                    .w_full()
+                    .py(px(6.0))
+                    // `each` keeps a row's nodes when its key is unchanged, so typing
+                    // does not rebuild every line.
+                    .child(each(
+                        move || calc.get().history_all().to_vec(),
+                        |row: &Row| (row.input.clone(), row.output.clone()),
+                        |row, _index| history_row(row.get()),
+                    )),
+            ),
         )
         .child(view().h(px(1.0)).bg(move || theme().border))
         .child(entry_line(calc))
@@ -956,12 +959,14 @@ fn picker_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         )
         .child(view().h(px(1.0)).bg(move || theme().border))
         .child(
-            view()
-                .flex_col()
-                .p(px(4.0))
-                // `dynamic`: the list is remade when the pane changes between menu and
-                // trig, which a plain `children` would freeze.
-                .child(dynamic(rows)),
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .p(px(4.0))
+                    // `dynamic`: the list is remade when the pane changes between menu
+                    // and trig, which a plain `children` would freeze.
+                    .child(dynamic(rows)),
+            ),
         )
         .child(
             view().px(px(10.0)).py(px(6.0)).child(
@@ -1201,7 +1206,55 @@ fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .h(px(560.0))
         .flex_col()
         .gap(px(6.0))
-        .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
+        .child(
+            // The plot, with its axis numbers laid over it. They are views rather
+            // than canvas text: canvas `fill_text` drew nothing here (measured), and
+            // a label that does not render is worse than none.
+            view()
+                .w(px(PLOT_W))
+                .h(px(PLOT_H))
+                .bg(move || rgb(0xffffff))
+                .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
+                .child(dynamic(move || {
+                    let window = calc.get().graph().window;
+                    let mut labels: Vec<AnyElement> = Vec::with_capacity(16);
+                    // One label per grid line that is not the origin, so the axis
+                    // stays readable where the axes cross.
+                    for step in 1..10 {
+                        let x = window.x_min + window.width() * step as f64 / 10.0;
+                        labels.push(
+                            view()
+                                .absolute()
+                                .inset(px(0.0))
+                                .ml(px(PLOT_W * step as f32 / 10.0 + 2.0))
+                                .mt(px(PLOT_H - 12.0))
+                                .child(
+                                    text(crate::graph::axis_label(x))
+                                        .text_size(px(9.0))
+                                        .text_color(move || rgb(0x7a828c)),
+                                )
+                                .into_element(),
+                        );
+                    }
+                    for step in 1..6 {
+                        let y = window.y_max - window.height() * step as f64 / 6.0;
+                        labels.push(
+                            view()
+                                .absolute()
+                                .inset(px(0.0))
+                                .ml(px(2.0))
+                                .mt(px(PLOT_H * step as f32 / 6.0))
+                                .child(
+                                    text(crate::graph::axis_label(y))
+                                        .text_size(px(9.0))
+                                        .text_color(move || rgb(0x7a828c)),
+                                )
+                                .into_element(),
+                        );
+                    }
+                    labels
+                })),
+        )
         .child(
             view()
                 .flex_row()

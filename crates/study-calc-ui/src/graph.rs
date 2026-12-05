@@ -311,7 +311,26 @@ fn find_zero(curve: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
 }
 
 /// A number as the device writes it: `2`, not `2.000000000`.
-fn number(value: f64) -> String {
+/// A number as an **axis label**: one decimal at most, and no trailing `.0`.
+///
+/// An axis carries a scale, not an answer: `4.466667` is noise on a tick, and the
+/// device writes its own ticks as `-8`, `-6`, `4`. Two decimals is the most that can
+/// sit in a grid cell without overlapping the next.
+#[must_use]
+pub fn axis_label(value: f64) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    if rounded == 0.0 {
+        return "0".to_string();
+    }
+    let text = format!("{rounded:.2}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    trimmed.to_string()
+}
+
+/// A number as the device writes it in an answer: enough digits to be the answer,
+/// no trailing zeros.
+#[must_use]
+pub fn number(value: f64) -> String {
     let text = format!("{value:.6}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
     if trimmed.is_empty() || trimmed == "-" {
@@ -558,5 +577,16 @@ mod tests {
             graph.move_trace(1.0);
         }
         assert_eq!(graph.trace, Some(graph.window.x_max));
+    }
+
+    #[test]
+    fn an_axis_label_is_a_scale_not_an_answer() {
+        // `4.466667` on a tick is noise; the device writes `-8`, `-6`, `4`.
+        assert_eq!(axis_label(4.466_666_6), "4.47");
+        assert_eq!(axis_label(-8.0), "-8");
+        assert_eq!(axis_label(0.0), "0");
+        assert_eq!(axis_label(-0.0), "0");
+        assert_eq!(axis_label(2.0), "2");
+        assert_eq!(axis_label(-2.233_333), "-2.23");
     }
 }

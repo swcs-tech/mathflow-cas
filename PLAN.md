@@ -578,9 +578,12 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
    a vertical line the pad moves once a trace is showing. Driving it found a real bug:
    in the Graphs pane `+`, `−` and `=` zoom, so `x+2` could not be typed at all — the
    line now wins while it has text, and the pad keeps the view when it does not.
-5. **Polish**: the history does not scroll beyond ten rows inside the pane, the catalog
-   shows its first 40 matches without a scroll view, and the axis ticks on the plot
-   carry no numbers.
+5. **Polish — done.** The history is a scroll view over *every* row (the pad's
+   up/down still moves a ten-row window, now capped so the two agree), the catalog and
+   both new pickers scroll instead of stopping at forty, and the plot's axes carry
+   numbers. The numbers are **views over the canvas**, not canvas text: `fill_text`
+   drew nothing here (measured), and one `axis_label` formatter keeps a tick a scale
+   (`4.47`) rather than an answer (`4.466667`).
 
 The pad's layout comes from `fixtures/oracle/screens/keypad-cx2-cas.png` and is
 checked against `Key::ALL` by `pad.rs`'s tests, so a key the handheld has cannot be
