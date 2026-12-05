@@ -447,6 +447,19 @@ impl Calc {
         });
     }
 
+    /// Steps the `Intersect` selection and re-answers, so the strip follows.
+    ///
+    /// `false` when there is nothing to step through, which is the caller's cue to
+    /// give the key to the view instead.
+    fn step_intersection(&mut self, delta: isize) -> bool {
+        let settings = self.settings;
+        if !self.graph.step_crossing(&settings, delta) {
+            return false;
+        }
+        self.analyse(Analysis::Intersect);
+        true
+    }
+
     /// The `menu` screen's rows, in the device's own command order.
     #[must_use]
     pub fn menu_rows(&self) -> Vec<(String, String)> {
@@ -814,19 +827,26 @@ impl Calc {
                 _ if typing => self.keypad.press(key),
                 // With the line empty the pad is the view's: arrows move the trace
                 // cursor once one is on screen, and pan the window before that.
+                // An `Intersect` showing more than one crossing takes the arrows
+                // first: stepping between answers is what the device does, and it is
+                // the only way to reach the second crossing at all.
                 Key::Left => {
-                    if self.graph.trace.is_some() {
-                        self.graph.move_trace(-1.0);
-                    } else {
-                        self.graph.pan(-0.1, 0.0);
+                    if !self.step_intersection(-1) {
+                        if self.graph.trace.is_some() {
+                            self.graph.move_trace(-1.0);
+                        } else {
+                            self.graph.pan(-0.1, 0.0);
+                        }
                     }
                     Action::Ignored
                 }
                 Key::Right => {
-                    if self.graph.trace.is_some() {
-                        self.graph.move_trace(1.0);
-                    } else {
-                        self.graph.pan(0.1, 0.0);
+                    if !self.step_intersection(1) {
+                        if self.graph.trace.is_some() {
+                            self.graph.move_trace(1.0);
+                        } else {
+                            self.graph.pan(0.1, 0.0);
+                        }
                     }
                     Action::Ignored
                 }
@@ -1571,6 +1591,44 @@ mod tests {
         calc.analyse(Analysis::Intersect);
         let answer = calc.analysis().unwrap_or_default().to_string();
         assert!(answer.contains("x = -1"), "{answer}");
+    }
+
+    #[test]
+    fn the_arrows_step_between_intersections_before_moving_the_view() {
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        // f1 = x^2
+        for key in [Key::Letter('x'), Key::Power, Key::Num2, Key::Enter] {
+            calc.press(key);
+        }
+        // f2 = x+2
+        calc.press(Key::Tab);
+        for key in [Key::Letter('x'), Key::Plus, Key::Num2, Key::Enter] {
+            calc.press(key);
+        }
+        calc.analyse(Analysis::Intersect);
+        assert!(calc.analysis().unwrap_or_default().contains("1 of 2"));
+
+        // The window must not move: the arrows belong to the crossings now.
+        let width = calc.graph().window.width();
+        calc.press(Key::Right);
+        assert!(calc.analysis().unwrap_or_default().contains("2 of 2"));
+        assert_eq!(calc.graph().window.width(), width, "the view did not pan");
+
+        calc.press(Key::Left);
+        assert!(calc.analysis().unwrap_or_default().contains("1 of 2"));
+    }
+
+    #[test]
+    fn the_arrows_still_pan_when_there_is_nothing_to_step_through() {
+        let mut calc = Calc::with_cas(None);
+        calc.show(Pane::Graphs);
+        for key in [Key::Letter('x'), Key::Enter] {
+            calc.press(key);
+        }
+        let before = calc.graph().window.x_min;
+        calc.press(Key::Right);
+        assert!(calc.graph().window.x_min > before, "panned, as before");
     }
 
     #[test]

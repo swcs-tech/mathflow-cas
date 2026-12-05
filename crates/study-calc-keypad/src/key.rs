@@ -1,11 +1,12 @@
 //! The TI-Nspire CX II CAS key matrix, as data.
 //!
-//! The physical layout below is the CX II handheld's: 5 columns of number keys,
-//! the operation column, and the row of navigation keys under them. What is
-//! **verified** is the *action* each key performs and the modifier rules in
-//! [`crate::state`]; the row/column coordinates are recorded from the device's
-//! printed layout and are the one part a capture session should confirm before
-//! P6 draws them.
+//! This crate is **what each key does**, not where it sits: the *action* a key
+//! performs, and the modifier rules in [`crate::state`]. The physical layout lives
+//! in `study-calc-ui`'s `pad.rs`, measured from a photograph of the handheld and
+//! checked against [`Key::ALL`], so a key the device has cannot be missing from the
+//! app. (An earlier version of this note said row/column coordinates were recorded
+//! here and wanted confirming; they were removed when the layout moved, and the note
+//! was not.)
 //!
 //! ## What a key is not
 //!

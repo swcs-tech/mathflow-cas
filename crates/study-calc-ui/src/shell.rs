@@ -1105,6 +1105,8 @@ fn plot(calc: Signal<Calc>) -> Painter {
     // so the plot only ever draws what the model says.
     let second = model.graph().second_points(model.settings(), 700);
     let trace = model.graph().trace;
+    let crossings = model.graph().crossings(model.settings());
+    let selected = model.graph().crossing;
 
     let across = |x: f64| ((x - window.x_min) / window.width() * f64::from(PLOT_W)) as f32;
     let down = |y: f64| ((window.y_max - y) / window.height() * f64::from(PLOT_H)) as f32;
@@ -1201,6 +1203,33 @@ fn plot(calc: Signal<Calc>) -> Painter {
             .stroke_color(cursor)
             .line_width(1.5)
             .begin_path();
+    }
+    // The crossings, so "1 of 2" has two things to point at: a ring on each, and
+    // the selected one filled.
+    if !second.is_empty() {
+        for (index, x) in crossings.iter().enumerate() {
+            let Some(first_y) = model
+                .graph()
+                .curve_for(model.settings())
+                .and_then(|curve| curve.at(*x))
+            else {
+                continue;
+            };
+            let (px, py) = (across(*x), down(first_y));
+            painter = painter
+                .fill_color(if Some(index) == selected {
+                    cursor
+                } else {
+                    rgb(0xffffff)
+                })
+                .stroke_color(cursor)
+                .line_width(1.5)
+                .begin_path()
+                .arc(px, py, 4.0, 0.0, std::f32::consts::TAU)
+                .fill()
+                .stroke()
+                .begin_path();
+        }
     }
     // The trace cursor: a vertical line where it stands.
     if let Some(x) = trace {

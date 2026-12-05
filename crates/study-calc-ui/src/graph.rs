@@ -34,6 +34,11 @@ pub struct Graph {
     pub second: Option<Expr>,
     /// Which of the two the entry line writes: `0` is `f1`, `1` is `f2`.
     pub editing: usize,
+    /// Which crossing `Intersect` is showing, once it has found more than one.
+    ///
+    /// The device steps through the crossings with the pad; this is that cursor.
+    /// `None` until an `Intersect` has run, and reset when the curves change.
+    pub crossing: Option<usize>,
     /// Where the trace cursor is, once the user has moved it.
     ///
     /// `None` is the device's starting position, the middle of the view; a number is
@@ -51,6 +56,7 @@ impl Default for Graph {
             curve: None,
             second: None,
             editing: 0,
+            crossing: None,
             trace: None,
             window: Window::standard(),
             error: None,
@@ -120,6 +126,9 @@ impl Graph {
         match parse(input) {
             Ok(expression) => {
                 self.second = Some(expression);
+                // A different second curve has different crossings: keep nothing that
+                // was said about the old one.
+                self.crossing = None;
                 self.error = None;
                 Ok(())
             }
@@ -128,6 +137,26 @@ impl Graph {
                 Err(error.to_string())
             }
         }
+    }
+
+    /// Steps the `Intersect` selection by `delta`, wrapping round.
+    ///
+    /// Returns whether there was anything to step through, so a caller can leave the
+    /// arrows to the view when there is not.
+    pub fn step_crossing(&mut self, settings: &Settings, delta: isize) -> bool {
+        let (Some(first), Some(second)) =
+            (self.curve_for(settings), self.second_curve_for(settings))
+        else {
+            return false;
+        };
+        let found = crossings(&first, &second, self.window.x_min, self.window.x_max);
+        if found.len() < 2 {
+            return false;
+        }
+        let current = self.crossing.unwrap_or(0).min(found.len() - 1) as isize;
+        let next = (current + delta).rem_euclid(found.len() as isize);
+        self.crossing = Some(next as usize);
+        true
     }
 
     /// Switches the entry line between `f1` and `f2`.
@@ -153,6 +182,19 @@ impl Graph {
         match self.curve_for(settings) {
             Some(curve) => sample(&curve, &self.window, count),
             None => Vec::new(),
+        }
+    }
+
+    /// Every crossing of the two curves inside the window, left to right.
+    ///
+    /// Empty when only one curve is plotted: a curve does not cross itself here.
+    #[must_use]
+    pub fn crossings(&self, settings: &Settings) -> Vec<f64> {
+        match (self.curve_for(settings), self.second_curve_for(settings)) {
+            (Some(first), Some(second)) => {
+                crossings(&first, &second, self.window.x_min, self.window.x_max)
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -236,10 +278,24 @@ impl Graph {
                         "Intersect needs a second function: press tab and plot f2".to_string()
                     );
                 };
-                match find_crossing(&curve, &second, from, to) {
-                    Some(x) => Ok(format!("intersection at x = {}", number(x))),
-                    None => Err("no intersection in view".to_string()),
+                let crossings = crossings(&curve, &second, from, to);
+                if crossings.is_empty() {
+                    return Err("no intersection in view".to_string());
                 }
+                let index = self.crossing.unwrap_or(0).min(crossings.len() - 1);
+                let x = crossings[index];
+                // "1 of 2" is the part that tells the user there is another one to
+                // step to; the device's own trace names its position the same way.
+                Ok(if crossings.len() == 1 {
+                    format!("intersection at x = {}", number(x))
+                } else {
+                    format!(
+                        "intersection {} of {} at x = {}",
+                        index + 1,
+                        crossings.len(),
+                        number(x)
+                    )
+                })
             }
             Analysis::Slope => {
                 let x = (from + to) / 2.0;
@@ -258,33 +314,49 @@ impl Graph {
     }
 }
 
-/// A crossing of two curves inside `[from, to]`: the first sign change, bisected.
+/// Every crossing of two curves inside `[from, to]`, left to right.
 ///
-/// [`study_calc_graph::intersect`] needs a *bracket* — a change of sign between its
-/// two ends — and a view can hold several crossings while both ends sit on the same
-/// side (`x^2` and `x+2` over the standard window are both positive at ±10). So the
-/// view is scanned first, exactly as [`find_zero`] does for one curve.
-fn find_crossing(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
-    const STEPS: usize = 200;
+/// The view is scanned, then each sign change is bisected — the same shape `zero`
+/// needs, because [`study_calc_graph::intersect`] takes a *bracket* and a view can
+/// hold several crossings while both of its ends sit on the same side.
+fn crossings(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Vec<f64> {
+    const STEPS: usize = 400;
+    let mut found = Vec::new();
     let gap = |x: f64| match (first.at(x), second.at(x)) {
         (Some(a), Some(b)) => Some(a - b),
         _ => None,
     };
-    let mut previous = (from, gap(from)?);
+    let Some(mut previous) = gap(from).map(|value| (from, value)) else {
+        return found;
+    };
     for index in 1..=STEPS {
         let x = from + (to - from) * index as f64 / STEPS as f64;
         let Some(value) = gap(x) else {
             continue;
         };
         if value == 0.0 {
-            return Some(x);
-        }
-        if (previous.1 < 0.0) != (value < 0.0) {
-            return study_calc_graph::intersect(first, second, previous.0, x).ok();
+            found.push(x);
+        } else if (previous.1 < 0.0) != (value < 0.0) {
+            if let Ok(root) = study_calc_graph::intersect(first, second, previous.0, x) {
+                // A crossing found again by the next step is the same one.
+                if found.last().is_none_or(|last| (last - root).abs() > 1e-6) {
+                    found.push(root);
+                }
+            }
         }
         previous = (x, value);
     }
-    None
+    found
+}
+
+/// The first crossing of two curves inside `[from, to]`.
+///
+/// [`study_calc_graph::intersect`] needs a *bracket* — a change of sign between its
+/// two ends — and a view can hold several crossings while both ends sit on the same
+/// side (`x^2` and `x+2` over the standard window are both positive at ±10). So the
+/// view is scanned first, exactly as [`find_zero`] does for one curve.
+fn find_crossing(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
+    crossings(first, second, from, to).first().copied()
 }
 
 /// A zero inside `[from, to]`: the first sign change, bisected.
@@ -588,5 +660,72 @@ mod tests {
         assert_eq!(axis_label(-0.0), "0");
         assert_eq!(axis_label(2.0), "2");
         assert_eq!(axis_label(-2.233_333), "-2.23");
+    }
+
+    #[test]
+    fn two_crossings_are_both_found_and_the_second_is_stepable() {
+        // x^2 and x+2 cross at -1 and 2: naming only the leftmost was the gap.
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("f1");
+        graph.set_second("x+2").expect("f2");
+        let found = graph.crossings(&settings);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!((found[0] + 1.0).abs() < 1e-6, "{found:?}");
+        assert!((found[1] - 2.0).abs() < 1e-6, "{found:?}");
+
+        // The first answer names its position, so the user knows there is another.
+        let first = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(first.contains("1 of 2"), "{first}");
+
+        // Stepping moves to the other one, and wraps.
+        assert!(graph.step_crossing(&settings, 1));
+        let second = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(second.contains("2 of 2"), "{second}");
+        assert!(second.contains("x = 2"), "{second}");
+        assert!(graph.step_crossing(&settings, 1), "wraps to the first");
+        let again = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(again.contains("1 of 2"), "{again}");
+    }
+
+    #[test]
+    fn one_crossing_says_so_plainly_and_does_not_step() {
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_curve("x").expect("f1");
+        graph.set_second("0").expect("f2");
+        let answer = graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(
+            !answer.contains(" of "),
+            "a single crossing needs no count: {answer}"
+        );
+        // Nothing to step to, so the arrows stay with the view.
+        assert!(!graph.step_crossing(&settings, 1));
+    }
+
+    #[test]
+    fn a_new_curve_forgets_the_selected_crossing() {
+        // A selection is a fact about two particular curves; keeping it after one of
+        // them changes would name a crossing that no longer exists.
+        let settings = Settings::default();
+        let mut graph = Graph::new();
+        graph.set_curve("x^2").expect("f1");
+        graph.set_second("x+2").expect("f2");
+        graph
+            .analyse(&settings, Analysis::Intersect)
+            .expect("crosses");
+        assert!(graph.step_crossing(&settings, 1));
+        assert_eq!(graph.crossing, Some(1));
+
+        graph.set_second("x+3").expect("a different f2");
+        assert_eq!(graph.crossing, None);
     }
 }

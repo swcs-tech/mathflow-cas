@@ -571,9 +571,7 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
    carries the widget and row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page whose
    `sp:auth` does not describe its rows renders none of them.
 2. **Page layouts** (1–4 panes) and the app switcher.
-3. **`Intersect` between several crossings**: the device lets the pad step from one to
-   the next; this answers the leftmost in the view. Correct for what it names, not yet
-   the device's behaviour.
+3. **Page layouts** (1–4 panes) and the app switcher.
 
 **Built since this list was written, and crossed off:** the `menu`/`trig` screens, the
 graph extras (`Intersect`, the trace cursor), and the polish (scrolling history and
@@ -701,9 +699,32 @@ Still open, in the order they will bite:
 | `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
-| `Intersect` answers the **leftmost** crossing in the view | the device lets the user step between crossings with the pad. Needs a list of crossings (scan the whole view, not just the first sign change) plus a highlight, and a measured answer for which one the device shows first |
 
 ## Progress log
+
+- **2026-12-04 — `Intersect` steps between crossings, and a doc that lied is fixed.**
+  The version shipped an hour earlier named only the leftmost crossing, which is half
+  the device's behaviour: `x^2` and `x+2` cross twice.
+  - **The scan finds all of them.** `find_crossing` became `crossings`, which walks the
+    view and bisects *every* sign change, de-duplicating a crossing the next step finds
+    again. `Graph::crossings` exposes the list and `Graph::crossing` is which one is
+    showing.
+  - **The pad steps, and only then.** With an intersection showing, left and right move
+    the selection and re-answer; otherwise the arrows keep the trace and pan behaviour
+    they had. The view does not pan while an answer is showing, which the test pins by
+    comparing the window's width before and after.
+  - **The plot shows what is being counted**: a ring on every crossing, the selected one
+    filled. `1 of 2` in the strip plus two rings on the graph is the whole answer; a
+    count with one mark would be worse than neither.
+  - **Changing a curve forgets a selected crossing**, because an index into a list of
+    crossings is a fact about two particular curves.
+  - Verified on the running app: `x^2` and `x+2`, `intersect` → `1 of 2 at x = -1`,
+    right arrow → `2 of 2 at x = 2` with the filled ring moved and the window unchanged.
+  - **Also fixed, and it was mine:** `key.rs`'s module doc still claimed row/column
+    coordinates were recorded there and wanted confirming. They were removed when the
+    layout moved to `pad.rs`; the note was not. It now says what the crate is (what each
+    key *does*) and where the layout lives.
+  - Tests 319 → **326**.
 
 - **2026-12-04 — three of the five remaining items closed: the pickers, the graph
   extras, and the polish.** Each was driven on the running app before it was called
@@ -738,10 +759,11 @@ Still open, in the order they will bite:
   - Tests 297 → **318**, `fmt` and `clippy` clean. Commits `784c4fd`, `42cdb9a`,
     `4d59821`.
 
-  **Left open from this pass, deliberately:** `Intersect` reports the **leftmost**
-  crossing in the view rather than letting the user step between them the way the
-  device does. That is a follow-up, not a defect — the answer it gives is correct for
-  the crossing it names.
+  **`Intersect` now steps, which it did not at first.** The first version reported the
+  leftmost crossing and stopped, which is half the device's behaviour: `x^2` and `x+2`
+  cross twice and only one could ever be named. It now scans the whole view, says
+  `1 of 2`, marks every crossing on the plot (the selected one filled) and gives the
+  arrows to the stepping — the view does not pan while an intersection is showing.
 
 - **2026-12-04 — the app owns a document, and a save no longer loses work.** The gap
   the plan called its biggest is closed: `ctrl+s` writes a `.tns`, `ctrl+o` reads one
