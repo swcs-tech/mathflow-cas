@@ -1478,6 +1478,32 @@ mod tests {
     }
 
     #[test]
+    fn the_visible_window_is_never_longer_than_the_pane() {
+        // The bug this pins: `visible()` returned `history[scroll..]`, so with the
+        // scroll at the top it handed back the whole history — twelve rows into a
+        // pane that holds ten. The cap is the difference between a window and a slice.
+        for rows in [0usize, 1, 9, 10, 11, 40] {
+            let mut calc = Calc::with_cas(None);
+            for index in 0..rows {
+                calc.insert(&index.to_string());
+                calc.press(Key::Enter);
+            }
+            for scroll in [0usize, 1, 5] {
+                for _ in 0..scroll {
+                    calc.press(Key::Up);
+                }
+                assert!(
+                    calc.visible().len() <= crate::calc::VISIBLE_ROWS,
+                    "{rows} rows, scrolled {scroll}: {} visible",
+                    calc.visible().len()
+                );
+                // And it never exceeds what is actually in the history.
+                assert!(calc.visible().len() <= calc.history_all().len());
+            }
+        }
+    }
+
+    #[test]
     fn scrolling_down_stops_at_the_newest_row() {
         let mut calc = Calc::with_cas(None);
         for line in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"] {

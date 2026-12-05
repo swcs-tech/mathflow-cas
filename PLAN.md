@@ -591,6 +591,23 @@ keep the holes they need (strings, lists) but nothing is built for them now.
 
 ## Fidelity strategy
 
+### Verifying against the running app (learned the hard way)
+
+Two mistakes cost real time, and both are about *the harness*, not the app:
+
+- **`SendKeys` cannot type `+`.** In that syntax `+` is the Shift modifier, so a
+  harness that "types `x+2`" is really typing `x2` — and then the app is blamed for a
+  function that parsed as a name. Every keystroke in a verification must go through
+  real virtual keys (`.oracle/sendvk.ps1`, `VkKeyScan` for the character and a
+  key-down/up pair with Shift held where needed). Screenshots of the entry line are the
+  check, not the harness's exit code.
+- **A silent `str.replace` that matches nothing looks exactly like a fix.** An edit
+  script that fails to find its anchor changes no file, the build still passes, and the
+  missing behaviour is then explained by the framework instead of by the edit. This is
+  how "canvas `fill_text` draws nothing on this backend" got written down: the label
+  code had never been inserted. Assert every anchor, and verify the *file* changed
+  (`grep` for the new symbol) before believing a screenshot.
+
 1. **Spec first, code second**: one doc per subsystem (`docs/spec/*.md`) stating
    device behaviour in testable sentences; each sentence becomes a golden.
    `docs/spec/display.md` is the first one and it is *measured*, not read from a
@@ -685,7 +702,6 @@ Still open, in the order they will bite:
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
 | `Intersect` answers the **leftmost** crossing in the view | the device lets the user step between crossings with the pad. Needs a list of crossings (scan the whole view, not just the first sign change) plus a highlight, and a measured answer for which one the device shows first |
-| canvas `fill_text` draws nothing on this backend (measured 2026-12-04) | the axis numbers are views over the canvas instead, which works. Worth an NSH report beside the file-dialog finding — a `Painter` that silently draws no text is a trap for the next app |
 
 ## Progress log
 
@@ -713,9 +729,9 @@ Still open, in the order they will bite:
   - **Polish.** The history is a scroll view over *every* row (`visible()` also gained
     the ten-row cap it never had — without it the "window" was whatever remained of the
     history, which the new test caught). The catalog and both pickers scroll instead of
-    stopping at forty. The plot's axes carry numbers, and they are **views over the
-    canvas**: canvas `fill_text` drew nothing here (measured), and a tick is a scale
-    (`4.47`) rather than an answer (`4.466667`), so it has its own formatter.
+    stopping at forty. The plot's axes carry numbers, drawn with canvas `fill_text`, and
+    a tick is a scale (`4.47`) rather than an answer (`4.466667`), so it has its own
+    `axis_label` formatter.
   - **A harness lesson worth keeping:** `SendKeys` cannot type `+` (it means Shift), so
     a harness that "types `x+2`" is really typing `x2` and will verify the wrong thing.
     Real virtual keys are the only trustworthy path here.

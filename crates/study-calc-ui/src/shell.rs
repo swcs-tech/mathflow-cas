@@ -13,7 +13,7 @@ use study_calc_keypad::{Key, Screen};
 use study_calc_value::{AngleUnit, NumberMode};
 
 use crate::calc::{Calc, Pane, Row};
-use crate::graph::Analysis;
+use crate::graph::{axis_label, Analysis};
 use crate::keys::HostKey;
 use crate::mathbox::{layout_entry, MathBox};
 use crate::pad::{Letter, LETTERS, ROWS, TOP_LEFT, TOP_RIGHT, TOUCHPAD};
@@ -1142,11 +1142,22 @@ fn plot(calc: Signal<Calc>) -> Painter {
         let y = down(0.0);
         painter = painter.move_to(0.0, y).line_to(PLOT_W, y);
     }
-    painter = painter
-        .stroke()
-        .stroke_color(ink)
-        .line_width(2.0)
-        .begin_path();
+    // Axis numbers, on the grid lines that are not the origin: without them the
+    // plot has no scale. Canvas text, which is what `Painter::fill_text` is for.
+    painter = painter.fill_color(axis).font("9px Segoe UI");
+    for step in 1..10 {
+        let x = window.x_min + window.width() * step as f64 / 10.0;
+        painter = painter.fill_text(
+            &axis_label(x),
+            PLOT_W * step as f32 / 10.0 + 2.0,
+            PLOT_H - 3.0,
+        );
+    }
+    for step in 1..6 {
+        let y = window.y_max - window.height() * step as f64 / 6.0;
+        painter = painter.fill_text(&axis_label(y), 2.0, PLOT_H * step as f32 / 6.0 + 9.0);
+    }
+    painter = painter.stroke_color(ink).line_width(2.0).begin_path();
 
     // A gap is a real thing: `1/x` at 0, and a root of a negative, break the path
     // rather than bridging it with a line that the function never draws.
@@ -1206,55 +1217,7 @@ fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         .h(px(560.0))
         .flex_col()
         .gap(px(6.0))
-        .child(
-            // The plot, with its axis numbers laid over it. They are views rather
-            // than canvas text: canvas `fill_text` drew nothing here (measured), and
-            // a label that does not render is worse than none.
-            view()
-                .w(px(PLOT_W))
-                .h(px(PLOT_H))
-                .bg(move || rgb(0xffffff))
-                .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
-                .child(dynamic(move || {
-                    let window = calc.get().graph().window;
-                    let mut labels: Vec<AnyElement> = Vec::with_capacity(16);
-                    // One label per grid line that is not the origin, so the axis
-                    // stays readable where the axes cross.
-                    for step in 1..10 {
-                        let x = window.x_min + window.width() * step as f64 / 10.0;
-                        labels.push(
-                            view()
-                                .absolute()
-                                .inset(px(0.0))
-                                .ml(px(PLOT_W * step as f32 / 10.0 + 2.0))
-                                .mt(px(PLOT_H - 12.0))
-                                .child(
-                                    text(crate::graph::axis_label(x))
-                                        .text_size(px(9.0))
-                                        .text_color(move || rgb(0x7a828c)),
-                                )
-                                .into_element(),
-                        );
-                    }
-                    for step in 1..6 {
-                        let y = window.y_max - window.height() * step as f64 / 6.0;
-                        labels.push(
-                            view()
-                                .absolute()
-                                .inset(px(0.0))
-                                .ml(px(2.0))
-                                .mt(px(PLOT_H * step as f32 / 6.0))
-                                .child(
-                                    text(crate::graph::axis_label(y))
-                                        .text_size(px(9.0))
-                                        .text_color(move || rgb(0x7a828c)),
-                                )
-                                .into_element(),
-                        );
-                    }
-                    labels
-                })),
-        )
+        .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
         .child(
             view()
                 .flex_row()
