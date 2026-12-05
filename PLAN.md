@@ -563,27 +563,21 @@ variants the vendoring is a deletion plus renaming five spellings — both recor
 1. **Authoring entry rows**, the only part of a document still unbuilt. A row's
    `<sp:entr>` carries TI's **binary expression encoding**, not `TIXC` — measured on
    `session1.tns`, the early rows hold plain text (`8^(1/3)`) and later ones hold
-   bytes such as `mRowú2Ê…` containing literal `0x0C`, `0x0E` and `<`. So a
-   page read from a file is kept as its stored bytes and re-written untouched (a
-   save preserves entries this project cannot decode), while a *new* document's page
-   is the wrapper with no rows.
-2. **The `menu`/`trig` screens — done.** Both are pickers over data a crate already
-   has (`Command::ALL`, and the library's trig family), so neither can offer a name
-   the engine does not answer. Choosing a row inserts the call **with its brackets
-   closed and the cursor inside** — the first version inserted `sin(` and left the
-   line one character from a syntax error. `menus.rs` holds the rows and the tests.
-3. **Page layouts** (1–4 panes) and the app switcher.
-4. **Graph extras — done.** `Intersect` is in the Analyze bar and needs `f2`, which
-   `tab` reaches: the entry line writes whichever slot is selected. The trace cursor is
-   a vertical line the pad moves once a trace is showing. Driving it found a real bug:
-   in the Graphs pane `+`, `−` and `=` zoom, so `x+2` could not be typed at all — the
-   line now wins while it has text, and the pad keeps the view when it does not.
-5. **Polish — done.** The history is a scroll view over *every* row (the pad's
-   up/down still moves a ten-row window, now capped so the two agree), the catalog and
-   both new pickers scroll instead of stopping at forty, and the plot's axes carry
-   numbers. The numbers are **views over the canvas**, not canvas text: `fill_text`
-   drew nothing here (measured), and one `axis_label` formatter keeps a tick a scale
-   (`4.47`) rather than an answer (`4.466667`).
+   bytes containing literal `0x0C`, `0x0E` and `<`. So a page read from a file is kept
+   as its stored bytes and re-written untouched (a save preserves entries this project
+   cannot decode), while a *new* document's page is the wrapper with no rows. **Two probes made this narrower and worse:** a row authored
+   as plain text — with and without the `<sp:ctxt …/>` tail the device writes — opens
+   as an **empty page**, so rows are not addressed by their text either. `sp:auth`
+   carries the widget and row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page whose
+   `sp:auth` does not describe its rows renders none of them.
+2. **Page layouts** (1–4 panes) and the app switcher.
+3. **`Intersect` between several crossings**: the device lets the pad step from one to
+   the next; this answers the leftmost in the view. Correct for what it names, not yet
+   the device's behaviour.
+
+**Built since this list was written, and crossed off:** the `menu`/`trig` screens, the
+graph extras (`Intersect`, the trace cursor), and the polish (scrolling history and
+pickers, axis numbers). The progress log above has the evidence for each.
 
 The pad's layout comes from `fixtures/oracle/screens/keypad-cx2-cas.png` and is
 checked against `Key::ALL` by `pad.rs`'s tests, so a key the handheld has cannot be
@@ -690,8 +684,48 @@ Still open, in the order they will bite:
 | `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
+| `Intersect` answers the **leftmost** crossing in the view | the device lets the user step between crossings with the pad. Needs a list of crossings (scan the whole view, not just the first sign change) plus a highlight, and a measured answer for which one the device shows first |
+| canvas `fill_text` draws nothing on this backend (measured 2026-12-04) | the axis numbers are views over the canvas instead, which works. Worth an NSH report beside the file-dialog finding — a `Painter` that silently draws no text is a trap for the next app |
 
 ## Progress log
+
+- **2026-12-04 — three of the five remaining items closed: the pickers, the graph
+  extras, and the polish.** Each was driven on the running app before it was called
+  done, and each found a bug worth more than the feature.
+  - **`menu` and `trig` are screens now.** Both are pickers over data a crate already
+    had — `Command::ALL`, and the library's trig family — so neither can offer a name
+    the engine does not answer; that invariant is a test. The trig list uses the
+    engine's own spellings (`arcsin`, not `asin`), which the test caught as a guess.
+    Driving it found the real flaw: a row inserted `sin(` and left the line **one
+    character from a syntax error**, so enter answered one. A row now inserts the call
+    closed with the cursor inside, and the catalog's insertion was fixed the same way.
+  - **`Intersect` and a trace cursor.** `tab` switches the entry line between `f1` and
+    `f2`; `Intersect` needs `f2` and says so when there is none. The trace cursor is a
+    vertical line the pad moves once a trace shows, a hundredth of the view per press.
+    `study-calc-graph::intersect` needs a *bracket*, and a view can hold several
+    crossings with both ends on one side (`x^2` and `x+2` over the standard window are
+    both positive at ±10), so the view is scanned first — the same shape `zero` already
+    needed.
+  - **The bug this pass earned:** in the Graphs pane `+`, `−` and `=` zoom, so **`x+2`
+    could not be typed at all** — `+` zoomed and the entry became `x2`, a name rather
+    than a function. The line now wins while it has text and the pad keeps the view
+    when it does not; both halves are tested.
+  - **Polish.** The history is a scroll view over *every* row (`visible()` also gained
+    the ten-row cap it never had — without it the "window" was whatever remained of the
+    history, which the new test caught). The catalog and both pickers scroll instead of
+    stopping at forty. The plot's axes carry numbers, and they are **views over the
+    canvas**: canvas `fill_text` drew nothing here (measured), and a tick is a scale
+    (`4.47`) rather than an answer (`4.466667`), so it has its own formatter.
+  - **A harness lesson worth keeping:** `SendKeys` cannot type `+` (it means Shift), so
+    a harness that "types `x+2`" is really typing `x2` and will verify the wrong thing.
+    Real virtual keys are the only trustworthy path here.
+  - Tests 297 → **318**, `fmt` and `clippy` clean. Commits `784c4fd`, `42cdb9a`,
+    `4d59821`.
+
+  **Left open from this pass, deliberately:** `Intersect` reports the **leftmost**
+  crossing in the view rather than letting the user step between them the way the
+  device does. That is a follow-up, not a defect — the answer it gives is correct for
+  the crossing it names.
 
 - **2026-12-04 — the app owns a document, and a save no longer loses work.** The gap
   the plan called its biggest is closed: `ctrl+s` writes a `.tns`, `ctrl+o` reads one
@@ -1750,34 +1784,15 @@ Still open, in the order they will bite:
 
 ## Next actions
 
-Everything below the UI is done and every v1 app runs. What is left is a document —
-the app computes but saves nothing — and the polish around it.
+`docs/next.md` is the working list — the ten open items with their sizes, in the order
+they are worth taking, rewritten whenever one closes. The plan itself keeps only what
+is *contentious* or *measured*, so it cannot drift out of date the way a to-do list in
+a design document always does.
 
-1. **The document is done** — the app owns one, and a save keeps the entries it
-   opened with. See `study-calc-tns::{doc, page, session}` and
-   `study-calc-ui::document`; the acceptance evidence is in the progress log.
-2. **P5: author entry rows.** The blocker is TI's **binary expression encoding**
-   inside `<sp:entr>` and the `sp:auth` blob beside it — not the tag escape (that is
-   solved) and not a name delimiter. **Measured 2026-12-04, twice, and it is worse
-   than "text will do":** a row authored as plain text
-   (`<sp:erow><sp:entr>6*7</sp:entr>…<sp:ctxt ang="1" cplx="1" comp="1"/></sp:erow>`)
-   opens as an **empty page** in the software — with and without the `sp:ctxt` tail
-   the device writes on every row. So the rows are not addressed by their text at all:
-   `sp:auth` holds the widget/row table (`Index`, `ID`, `RefCnt`, `fn0`), and a page
-   whose `sp:auth` does not describe the rows renders none of them. Decoding that
-   structure — not the expression encoding alone — is what authoring needs.
-3. **The remaining screens**: `menu`, `trig`, and the app switcher. Catalog, variables
-   and settings are the pattern; each is a pane over data a crate already has.
-4. **Page layouts** (1–4 panes).
-5. **Graph extras**: `Intersect` (needs a second function on the page) and a trace
-   cursor the pad moves rather than reading the middle of the view.
-6. **Polish**: history scrolling inside the pane, a scroll view for the catalog, and
-   numbers on the plot's axis ticks.
-7. **Fixture batches to 300** (292 today): `Float1..12` and `Fix` rounding,
-   Scientific/Engineering formats, Degree/Gradian. Capture work, not design work.
-8. **The keypad's physical coordinates**, checked against
-   `fixtures/oracle/screens/keypad-cx2-cas.png`. The pad's *layout* is measured from
-   that photograph and tested; only the row/column table in `key.rs` is unverified.
+What is true today: **every v1 app runs**, and the app owns a document. The remaining
+work is one large reverse-engineering job (authoring entry rows), two medium ones
+(page layouts, app switcher), and a handful of small ones (fixture batches, the
+`Intersect` stepping, the keypad's row/column table).
 
 **P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are
 post-v1, and `study-calc-stats` has no crate.
