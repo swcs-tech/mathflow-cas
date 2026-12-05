@@ -351,14 +351,6 @@ fn crossings(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Vec<f
 
 /// The first crossing of two curves inside `[from, to]`.
 ///
-/// [`study_calc_graph::intersect`] needs a *bracket* — a change of sign between its
-/// two ends — and a view can hold several crossings while both ends sit on the same
-/// side (`x^2` and `x+2` over the standard window are both positive at ±10). So the
-/// view is scanned first, exactly as [`find_zero`] does for one curve.
-fn find_crossing(first: &Curve<'_>, second: &Curve<'_>, from: f64, to: f64) -> Option<f64> {
-    crossings(first, second, from, to).first().copied()
-}
-
 /// A zero inside `[from, to]`: the first sign change, bisected.
 ///
 /// The whole view is the bracket, so a scan comes first — `zero` needs a change of

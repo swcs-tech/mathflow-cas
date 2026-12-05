@@ -19,9 +19,9 @@ Rules for the session:
 
 ## 1. Conventions (no setting change)
 
-Rows **1–14** are measured — see the blocks in `display.md`. Still open: 15 (the
-`convert()` function form), 16–20 (Degree and Gradian), the number-format block
-(35–40), and what the bare-list regressions store. `SortA`/`SortD` row 12 turned out to need a *variable name*, which is a
+Rows **1–20** are measured — see the blocks in `display.md`. Still open: 15 (the
+`convert()` function form), the finance block (21–28), and what the bare-list
+regressions store. `SortA`/`SortD` row 12 turned out to need a *variable name*, which is a
 variables feature, not a sort.
 
 | # | Entry | Result | What it decides |
@@ -48,21 +48,28 @@ variables feature, not a sort.
 
 | # | Entry | Result |
 | --- | --- | --- |
-| 16 | `arcsin(1)` | |
-| 17 | `sin(45)` | |
+| 16 | `arcsin(1)` | `90` |
+| 17 | `sin(45)` | `√2/2` (stacked) |
+
+Also 2026-12-05: `sin(15)` → `(√3−1)·√2/4` (printed unexpanded), `arcsin(0.5)` → `30.`
+(the dot is the approximate literal, not the angle).
 
 **Angle = Gradian**, then:
 
 | # | Entry | Result |
 | --- | --- | --- |
-| 18 | `arcsin(1)` | |
-| 19 | `sin(100)` | |
+| 18 | `arcsin(1)` | `100` |
+| 19 | `sin(100)` | `1` |
+
+Also `sin(50)` → `√2/2`, as a right angle in gradians.
 
 **Angle = Radian** (back to the default), then:
 
 | # | Entry | Result |
 | --- | --- | --- |
-| 20 | `arcsin(1)` | |
+| 20 | `arcsin(1)` | `π/2` (stacked) |
+
+Also `sin(π/12)` → `(√3−1)·√2/4`, so the exact table is not degrees-only.
 
 ## 3. Finance (the signs are the whole question)
 
@@ -104,17 +111,22 @@ exact and approximate display differently (`display.md`).
 
 | # | Display Digits | `1/3` | `22/7` | `2^0.5` | `123456789` | `0.000123456` |
 | --- | --- | --- | --- | --- | --- | --- |
-| 35 | Float 2 | | | | | |
-| 36 | Float 12 | | | | | |
-| 37 | Fix 0 | | | | | |
-| 38 | Fix 12 | | | | | |
+| 35 | Float 2 | `1/3` | `22/7` | `1.4` | `123456789` | `1.2E-4` |
+| — | Float 6 | `1/3` | `22/7` | `1.41421` | `123456789` | `0.000123` |
+| 36 | Float 12 | `1/3` | `22/7` | `1.41421356237` | `123456789` | `0.000123456` |
+| 37 | Fix 0 | `1/3` | `22/7` | `1.` | `123456789` | `1.E-4` |
+| — | Fix 3 | `1/3` | `22/7` | `1.414` | `123456789` | `1.235E-4` |
+| 38 | Fix 12 | `1/3` | `22/7` | `1.41421356237` | `123456789` | `0.000123456000` |
 
-Exponential Format, Display Digits back to **Float 6**:
+Exponential Format, Display Digits back to **Float 6** (the `2^0.5` and `1.5` columns
+were probed too, because Normal and Scientific are indistinguishable on a large
+approximate value):
 
-| # | Exponential Format | `123456789` | `0.000123456` | `1/3` |
-| --- | --- | --- | --- | --- |
-| 39 | Scientific | | | |
-| 40 | Engineering | | | |
+| # | Exponential Format | `123456789.0` | `0.000123456` | `1.5` | `2^0.5` |
+| --- | --- | --- | --- | --- | --- |
+| 39 | Scientific | `1.23457E8` | `1.23456E-4` | `1.5E0` | `1.41421E0` |
+| 40 | Engineering | `123.457E6` | `123.456E-6` | `1.5E0` | `1.41421E0` |
+| — | Normal | `1.23457E8` | `0.000123` | `1.5` | `1.41421` |
 
 ## 6. Regression shapes
 

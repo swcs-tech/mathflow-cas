@@ -394,7 +394,7 @@ fn evaluate_exact(
                         Ok(left.sub(&right))
                     }
                 }
-                BinOp::Mul => Ok(left.mul(&right)),
+                BinOp::Mul | BinOp::Implicit => Ok(left.mul(&right)),
                 BinOp::Div => Ok(left.div(&right)?),
                 BinOp::Pow => power(&left, &right, settings),
             }

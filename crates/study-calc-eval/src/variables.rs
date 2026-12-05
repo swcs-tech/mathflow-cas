@@ -207,7 +207,11 @@ fn sort_call(expression: &Expr) -> Option<(String, bool)> {
             }
         }
         // `SortD List1`: implicit multiplication of the command and the name.
-        Expr::Bin(study_calc_parse::BinOp::Mul, left, right) => {
+        Expr::Bin(
+            study_calc_parse::BinOp::Mul | study_calc_parse::BinOp::Implicit,
+            left,
+            right,
+        ) => {
             let Expr::Name(name) = left.as_ref() else {
                 return None;
             };

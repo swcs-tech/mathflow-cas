@@ -18,8 +18,11 @@ pub enum BinOp {
     Add,
     /// `-`
     Sub,
-    /// `*`, written or implied.
+    /// `*`, written: the keypad's `×`, which the device prints as a sign.
     Mul,
+    /// A product written by juxtaposition: `2x`, `3√2`, `(1+2)(3+4)`. It multiplies
+    /// like [`BinOp::Mul`] and prints with no sign, which is what the device shows.
+    Implicit,
     /// `/`
     Div,
     /// `^`, right-associative.
@@ -34,6 +37,9 @@ impl BinOp {
             BinOp::Add => '+',
             BinOp::Sub => '-',
             BinOp::Mul => '*',
+            // A product written side by side has no sign on the screen, and this text
+            // keeps a sign so that it reads back as the same tree.
+            BinOp::Implicit => '*',
             BinOp::Div => '/',
             BinOp::Pow => '^',
         }
@@ -43,7 +49,7 @@ impl BinOp {
     fn precedence(self) -> u8 {
         match self {
             BinOp::Add | BinOp::Sub => 1,
-            BinOp::Mul | BinOp::Div => 2,
+            BinOp::Mul | BinOp::Implicit | BinOp::Div => 2,
             BinOp::Pow => 3,
         }
     }
@@ -360,8 +366,13 @@ fn write_expr(expression: &Expr, f: &mut fmt::Formatter<'_>, minimum: u8) -> fmt
     match expression {
         Expr::Bin(op, left, right) => {
             write_expr(left, f, if *op == BinOp::Pow { level + 1 } else { level })?;
-            // `2√2`, not `2 * √2`: the coefficient of a radical sits beside it.
-            let juxtaposed = *op == BinOp::Mul && is_whole_literal(left) && is_radical(right);
+            // `2√2`, not `2 * √2`: the coefficient of a radical sits beside it. A
+            // juxtaposed product prints its sign here even though the display has
+            // none: this text has to read back as the same tree, and `2x` next to a
+            // name or `1001e-4` would not. The screen is `mathbox`'s job.
+            let juxtaposed = matches!(op, BinOp::Mul | BinOp::Implicit)
+                && is_whole_literal(left)
+                && is_radical(right);
             if !juxtaposed {
                 write!(f, " {} ", op.symbol())?;
             }

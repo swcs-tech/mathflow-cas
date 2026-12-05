@@ -576,11 +576,14 @@ impl Parser {
             let op = match self.peek() {
                 Token::Star => Some(BinOp::Mul),
                 Token::Slash => Some(BinOp::Div),
-                token if token.starts_factor() => Some(BinOp::Mul),
+                // A factor with no sign in front of it is a product all the same:
+                // `2x`, `3√2`, `(1+2)(3+4)`.
+                token if token.starts_factor() => Some(BinOp::Implicit),
                 _ => None,
             };
             let Some(op) = op else { return Ok(left) };
-            if op != BinOp::Mul || !self.peek().starts_factor() {
+            // Juxtaposition has nothing to consume: the factor itself is next.
+            if op != BinOp::Implicit {
                 self.advance();
             }
             let right = self.parse_unary()?;
@@ -821,10 +824,21 @@ mod tests {
     }
 
     #[test]
-    fn juxtaposition_is_multiplication() {
+    fn juxtaposition_is_its_own_operator() {
+        // It multiplies like `*` and is not one: the display drops the sign, and the
+        // text form keeps it so that printing still reads back as the same tree.
         assert_eq!(render("2(3+4)"), "2 * (3 + 4)");
-        assert_eq!(render("(1+2)(3+4)"), "(1 + 2) * (3 + 4)");
         assert_eq!(render("2x"), "2 * x");
+        assert_eq!(render("2*3"), "2 * 3");
+        let implicit = parse("2x").expect("parses");
+        let written = parse("2*x").expect("parses");
+        assert_eq!(
+            (implicit, written),
+            (
+                Expr::Bin(BinOp::Implicit, Box::new(Expr::integer(2)), Box::new(Expr::Name("x".into()))),
+                Expr::Bin(BinOp::Mul, Box::new(Expr::integer(2)), Box::new(Expr::Name("x".into())))
+            )
+        );
     }
 
     #[test]

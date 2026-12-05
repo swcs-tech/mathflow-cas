@@ -5,6 +5,8 @@
 //! about what a key means or what an answer is lives in this file, so the app's
 //! behaviour is still proved by `cargo test` in `calc.rs`.
 
+use std::time::Duration;
+
 use nsh_base::theme;
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
@@ -18,61 +20,86 @@ use crate::keys::HostKey;
 use crate::mathbox::{layout_entry, MathBox};
 use crate::pad::{Letter, LETTERS, ROWS, TOP_LEFT, TOP_RIGHT, TOUCHPAD};
 
-/// The key colours, which are the handheld's rather than the theme's: a black body,
-/// white keys for functions, slate keys for the digits, printed dark legends and
-/// blue for the `ctrl` lamp. Using the light theme's `muted` here made the pad turn
-/// into the background, because that token is the page's own tint.
-const PAD_BG: u32 = 0x101215;
-const KEY_FACE: u32 = 0xf4f5f6;
-const KEY_INK: u32 = 0x101215;
-const DIGIT_FACE: u32 = 0x3c4550;
+/// The key colours, which are the handheld's rather than the theme's: a charcoal
+/// body, crisp off-white keys for functions, slate keys for the digits, dark
+/// printed legends and blue for the `ctrl` lamp.
+const PAD_BG: u32 = 0x16191f;
+const PAD_BORDER: u32 = 0x2a2f3a;
+const KEY_FACE: u32 = 0xf8fafc;
+const KEY_FACE_HOVER: u32 = 0xffffff;
+const KEY_BORDER: u32 = 0xcbd5e1;
+const KEY_LIP: u32 = 0x94a3b8;
+const KEY_INK: u32 = 0x0f172a;
+const DIGIT_FACE: u32 = 0x333b48;
+const DIGIT_FACE_HOVER: u32 = 0x3f4959;
+const DIGIT_BORDER: u32 = 0x475569;
+const DIGIT_LIP: u32 = 0x1e293b;
 const DIGIT_INK: u32 = 0xffffff;
-const LIT_FACE: u32 = 0x4a9fd8;
+const LIT_FACE: u32 = 0x3898ec;
+const LIT_LIP: u32 = 0x1d6fb8;
 /// The device's second legends: blue on the black body, above every cap.
-const LEGEND_BLUE: u32 = 0x5bb4e5;
+const LEGEND_BLUE: u32 = 0x60b8f0;
+
+/// The page bar, sampled off the handheld's own screen: a charcoal strip, a white
+/// page tab, near-white type, and a green cell behind a near-white outline.
+///
+/// These are the device's colours, not the theme's, for the same reason the keypad
+/// carries its own — the page bar is the handheld's furniture.
+const PAGE_BAR: u32 = 0x363636;
+const PAGE_TAB: u32 = 0xffffff;
+const PAGE_INK: u32 = 0x111111;
+const PAGE_TEXT: u32 = 0xf2f2f2;
+const PAGE_BATTERY: u32 = 0x29d23a;
 
 /// The width of one whole cap, and the gap between two caps.
 ///
-/// Taken from the photograph by [`crate::pad`]'s measurement pass: a cap is about
-/// twice as wide as it is tall, and the five columns of the number block sit one
-/// gap apart. The letters are narrower still, which is why they have their own
-/// constants.
-const CAP_W: f32 = 62.0;
-const CAP_H: f32 = 32.0;
-const GAP: f32 = 7.0;
-/// A letter cap, sized so seven of them and their gaps make the same width as the
-/// number block — which is what the photograph shows, and what stops the letters'
-/// last column from running past the pad's edge.
-const LETTER_W: f32 = (PAD_W - LETTER_GAP * 6.0) / 7.0;
+/// Five columns of `CAP_W` and four `GAP`s make `PAD_INNER_W`; the outer body
+/// adds `PAD_PADDING` on each side so no key ever clips or overflows the bezel.
+const CAP_W: f32 = 64.0;
+const CAP_H: f32 = 30.0;
+const GAP: f32 = 6.0;
+const PAD_PADDING: f32 = 12.0;
+const PAD_INNER_W: f32 = CAP_W * 5.0 + GAP * 4.0;
+const PAD_OUTER_W: f32 = PAD_INNER_W + PAD_PADDING * 2.0;
 
-const LETTER_H: f32 = 30.0;
-/// The letter block's gap, tighter than the number block's so seven columns fit the
-/// same width the number block's five do.
-const LETTER_GAP: f32 = 3.0;
+/// Every key reserves the same second-legend row height so caps in the same
+/// band sit on a single horizontal baseline.
+const LEGEND_H: f32 = 12.0;
 
-/// Every cap on the pad is this wide, so the bands line up.
-const PAD_W: f32 = CAP_W * 5.0 + GAP * 4.0;
+/// The letter block has nine columns per row (`Ee, a..g, ?`). Sizing each cap to
+/// `(PAD_INNER_W - LETTER_GAP * 8.0) / 9.0` aligns all nine columns flush with
+/// the number block above them.
+const LETTER_GAP: f32 = 3.5;
+const LETTER_W: f32 = (PAD_INNER_W - LETTER_GAP * 8.0) / 9.0;
+const LETTER_H: f32 = 28.0;
 
 /// One key of a named size.
 fn cap(calc: Signal<Calc>, key: Key, width: f32, height: f32) -> impl IntoElement + use<> {
-    cap_tinted(calc, key, width, height, false)
+    cap_styled(calc, key, width, height, false, None)
 }
 
-/// The blue legend above a key, and the space it keeps even when it is empty.
-///
-/// The device prints these above the cap in blue, and they are what `ctrl` turns the
-/// key into. An empty string still reserves nothing, so a cap with no second legend
-/// sits where the device puts it.
+/// The blue legend above a key, reserving a fixed height so caps stay aligned.
 fn second_legend(key: Key, width: f32) -> impl IntoElement + use<> {
     let label = key.second_legend();
     view()
-        .h(px(if label.is_empty() { 0.0 } else { 11.0 }))
+        .h(px(LEGEND_H))
+        .items_center()
+        .justify_end()
+        .pb(px(1.0))
         .child(
             text(label)
                 .whitespace_nowrap()
-                .text_size(px(if width < CAP_W { 8.5 } else { 9.5 }))
+                .text_size(px(if width < CAP_W { 8.0 } else { 9.0 }))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || rgb(LEGEND_BLUE)),
         )
+}
+
+/// Which side of a split keycap this half occupies, if any.
+#[derive(Clone, Copy)]
+enum SplitSide {
+    Left,
+    Right,
 }
 
 /// One key, dark if it is one of the number block's digit caps.
@@ -82,6 +109,17 @@ fn cap_tinted(
     width: f32,
     height: f32,
     digit: bool,
+) -> impl IntoElement + use<> {
+    cap_styled(calc, key, width, height, digit, None)
+}
+
+fn cap_styled(
+    calc: Signal<Calc>,
+    key: Key,
+    width: f32,
+    height: f32,
+    digit: bool,
+    split: Option<SplitSide>,
 ) -> impl IntoElement + use<> {
     let latches = matches!(key, Key::Second | Key::Control);
     // A latched modifier is drawn in the accent colour, which is how the device's
@@ -95,6 +133,86 @@ fn cap_tinted(
                 _ => false,
             }
     };
+    let mut face = view()
+        .focusable(false)
+        .cursor_pointer()
+        .w(px(width))
+        .h(px(height))
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_b(px(2.5))
+        .border_color(move || {
+            if lit() {
+                rgb(LIT_FACE)
+            } else if digit {
+                rgb(DIGIT_BORDER)
+            } else {
+                rgb(KEY_BORDER)
+            }
+        })
+        .border_b_color(move || {
+            if lit() {
+                rgb(LIT_LIP)
+            } else if digit {
+                rgb(DIGIT_LIP)
+            } else {
+                rgb(KEY_LIP)
+            }
+        })
+        .bg(move || {
+            if lit() {
+                rgb(LIT_FACE)
+            } else if digit {
+                rgb(DIGIT_FACE)
+            } else {
+                rgb(KEY_FACE)
+            }
+        })
+        .hover(move |style| {
+            style.bg(if digit {
+                rgb(DIGIT_FACE_HOVER)
+            } else {
+                rgb(KEY_FACE_HOVER)
+            })
+        })
+        .active(|style| style.opacity(0.75))
+        .on_press(move || {
+            calc.update(|model| {
+                model.press(key);
+            });
+            dispatch(calc);
+        })
+        .child(
+            // A legend never wraps: `catalog` is wider than the half cap
+            // it sits in, and a wrapped legend reads as two keys.
+            text(legend_of(key))
+                .whitespace_nowrap()
+                .font_weight(if digit {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_size(px(match legend_of(key).chars().count() {
+                    0..=2 => 12.0,
+                    3..=4 => 10.5,
+                    // `catalog` is seven characters in a half cap: the
+                    // device prints it as small type, and so does the pad.
+                    _ => 8.0,
+                }))
+                .text_color(move || {
+                    if lit() || digit {
+                        rgb(DIGIT_INK)
+                    } else {
+                        rgb(KEY_INK)
+                    }
+                }),
+        );
+    face = match split {
+        Some(SplitSide::Left) => face.rounded_l(px(5.0)).rounded_r(px(0.0)),
+        Some(SplitSide::Right) => face.rounded_r(px(5.0)).rounded_l(px(0.0)),
+        None => face.rounded(px(5.0)),
+    };
     view()
         .flex_col()
         .w(px(width))
@@ -103,64 +221,17 @@ fn cap_tinted(
         // beneath it, not to a column that has nothing to press.
         .pointer_events(PointerEvents::BoxNone)
         .child(second_legend(key, width))
-        .child(
-            view()
-                .focusable(false)
-                .w(px(width))
-                .h(px(height))
-                .items_center()
-                .justify_center()
-                .rounded(px(5.0))
-                .bg(move || {
-                    if lit() {
-                        rgb(LIT_FACE)
-                    } else if digit {
-                        rgb(DIGIT_FACE)
-                    } else {
-                        rgb(KEY_FACE)
-                    }
-                })
-                .active(|style| style.opacity(0.6))
-                .on_press(move || {
-                    calc.update(|model| {
-                        model.press(key);
-                    });
-                })
-                .child(
-                    // A legend never wraps: `catalog` is wider than the half cap
-                    // it sits in, and a wrapped legend reads as two keys.
-                    text(legend_of(key))
-                        .whitespace_nowrap()
-                        .text_size(px(match legend_of(key).chars().count() {
-                            0..=2 => 12.0,
-                            3..=4 => 11.0,
-                            // `catalog` is seven characters in a half cap: the
-                            // device prints it as small type, and so does the pad.
-                            _ => 8.5,
-                        }))
-                        .text_color(move || {
-                            if lit() || digit {
-                                rgb(DIGIT_INK)
-                            } else {
-                                rgb(KEY_INK)
-                            }
-                        }),
-                ),
-        )
+        .child(face)
 }
 
-/// Half of a split cap: two keys under one outline, divided by a rule.
-///
-/// The device does this three times (`catalog|templates`, `×|÷`, `+|−`) and twice
-/// on the function column, so it is a shape of the pad and not a special case.
+/// Half of a split cap: two keys under one outline, divided by a crisp seam.
 fn half_cap(calc: Signal<Calc>, key: Key, first: bool) -> impl IntoElement + use<> {
-    let inner = cap(calc, key, CAP_W / 2.0, CAP_H);
-    view()
-        .flex_row()
-        // The division between two halves is a rule of the body's own colour.
-        .border_l(move || if first { px(0.0) } else { px(1.5) })
-        .border_color(move || rgb(PAD_BG))
-        .child(inner)
+    let side = if first {
+        SplitSide::Left
+    } else {
+        SplitSide::Right
+    };
+    cap_styled(calc, key, CAP_W / 2.0, CAP_H, false, Some(side))
 }
 
 /// Binds the host's keyboard to the same [`Calc`] the keypad drives.
@@ -290,6 +361,35 @@ fn legend_of(key: Key) -> String {
     }
 }
 
+/// The boxes of the line being drawn: where each one sits in the text, and which
+/// one the caret is in.
+///
+/// A history row has no boxes, so it draws through [`Slots::none`].
+struct Slots<'a> {
+    /// The line position of each box, in drawing order.
+    positions: &'a [usize],
+    /// Where the caret is, as a line position.
+    caret: usize,
+    /// How many boxes have been drawn so far.
+    drawn: usize,
+    /// The app, so a click on a box can put the caret in it.
+    calc: Option<Signal<Calc>>,
+    /// The blink the caret follows, when this line has a caret at all.
+    blink: Option<Signal<bool>>,
+}
+
+impl Slots<'_> {
+    fn none() -> Self {
+        Self {
+            positions: &[],
+            caret: 0,
+            drawn: 0,
+            calc: None,
+            blink: None,
+        }
+    }
+}
+
 /// One [`MathBox`] as views.
 ///
 /// The three stacked shapes are drawn with layout rather than a canvas: a fraction
@@ -297,14 +397,62 @@ fn legend_of(key: Key) -> String {
 /// exponent is smaller and lifted, and a radical is the sign with a rule over its
 /// argument. That keeps the text selectable and lets the rows size themselves.
 fn math(boxed: &MathBox, size: f32) -> AnyElement {
+    math_slots(boxed, size, &mut Slots::none())
+}
+
+fn math_slots(boxed: &MathBox, size: f32, slots: &mut Slots<'_>) -> AnyElement {
     let ink = move || theme().foreground;
     match boxed {
         MathBox::Sym(glyphs) => text(glyphs.clone())
             .text_size(px(size))
             .text_color(ink)
             .into_element(),
+        // The caret, standing in the maths: inside a radical, a fraction or a
+        // bracket, where the next character will land.
+        MathBox::Caret => caret(size, slots.blink).into_element(),
+        // The device's empty box: a dashed outline where a template waits for what
+        // goes in it. A box the line has is a place in the line, so a click puts the
+        // caret in it, and the caret is drawn inside the box it is in. A box the
+        // picture invented has no place, and nothing to click.
+        MathBox::Slot | MathBox::Blank => {
+            let position = match boxed {
+                MathBox::Slot => {
+                    let index = slots.drawn;
+                    slots.drawn += 1;
+                    slots.positions.get(index).copied()
+                }
+                _ => None,
+            };
+            let mut slot = view()
+                // Room around the box, so it reads as a place of its own beside the
+                // value next to it rather than a glyph wedged against it.
+                .w(px(size * 0.8))
+                .h(px(size * 1.12))
+                .mx(px(size * 0.1))
+                .items_center()
+                .justify_center()
+                .border_1()
+                .border_dashed()
+                .border_color(move || theme().muted_foreground);
+            if position == Some(slots.caret) {
+                slot = slot.child(caret(size, slots.blink));
+            }
+            if let (Some(position), Some(calc)) = (position, slots.calc) {
+                slot = slot
+                    .focusable(false)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme().border))
+                    .on_press(move || {
+                        calc.update(|model| model.set_caret(position));
+                    });
+            }
+            slot.into_element()
+        }
         MathBox::Row(items) => {
-            let children: Vec<AnyElement> = items.iter().map(|item| math(item, size)).collect();
+            let children: Vec<AnyElement> = items
+                .iter()
+                .map(|item| math_slots(item, size, slots))
+                .collect();
             view()
                 .flex_row()
                 .items_center()
@@ -314,30 +462,45 @@ fn math(boxed: &MathBox, size: f32) -> AnyElement {
         MathBox::Fraction(numerator, denominator) => view()
             .flex_col()
             .items_center()
-            .child(math(numerator, size))
+            .child(math_slots(numerator, size, slots))
             .child(view().h(px((size * 0.08).max(1.0))).w_full().bg(ink))
-            .child(math(denominator, size))
+            .child(math_slots(denominator, size, slots))
             .into_element(),
         MathBox::Power(base, exponent) => view()
             .flex_row()
             .items_start()
-            .child(math(base, size))
+            .child(math_slots(base, size, slots))
             .child(
                 view()
                     .mt(px(-size * 0.35))
-                    .child(math(exponent, size * 0.7)),
+                    .child(math_slots(exponent, size * 0.7, slots)),
             )
             .into_element(),
         MathBox::Radical { degree, radicand } => {
-            let radical = text("√").text_size(px(size * 1.1)).text_color(ink);
+            // The sign reaches the bar over every row of the radicand, and its top
+            // is the bar's line, which is why the row starts at the top.
+            let height = radical_height(size, radicand.rows());
+            let radical = radical_sign(size, height);
+            // The bar clears the radicand's caps by 0.6 of a cap height and hangs
+            // 0.5 of a cap past the text on each side, both measured off the device.
+            // The radicand sits at the bottom of the box rather than at its top:
+            // that is what puts the extra height of a raised exponent above the
+            // maths, where the device puts it, instead of below the sign.
             let body = view()
-                .border_t(px((size * 0.08).max(1.0)))
+                .flex_col()
+                .justify_end()
+                .min_h(px(height))
+                .border_t(px((size * 0.072).max(1.0)))
                 .border_color(ink)
-                .px(px(2.0))
-                .child(math(radicand, size));
-            let mut row = view().flex_row().items_center();
+                .px(px(size * 0.32))
+                .child(math_slots(radicand, size, slots));
+            let mut row = view().flex_row().items_start();
             if let Some(degree) = degree {
-                row = row.child(view().mt(px(-size * 0.4)).child(math(degree, size * 0.55)));
+                row = row.child(
+                    view()
+                        .mt(px(-size * 0.35))
+                        .child(math_slots(degree, size * 0.55, slots)),
+                );
             }
             row.child(radical).child(body).into_element()
         }
@@ -345,10 +508,159 @@ fn math(boxed: &MathBox, size: f32) -> AnyElement {
             .flex_row()
             .items_center()
             .child(text("(").text_size(px(size)).text_color(ink))
-            .child(math(inner, size))
+            .child(math_slots(inner, size, slots))
             .child(text(")").text_size(px(size)).text_color(ink))
             .into_element(),
     }
+}
+
+/// The radical sign, drawn rather than typed.
+///
+/// A font's `√` is a chevron that reads as a check mark beside a box; the device
+/// draws the sign itself, and this is that shape measured off its screen at 200%
+/// and 400% zoom (`fixtures/oracle/screens/device-radical.png`): a narrow, tall V —
+/// a hook a fixed three quarters of a cap long, a rising stroke within 7° of
+/// vertical, and a tip that meets the bar. The sign is 0.6 of a cap wide and its
+/// stroke and bar are one device pixel.
+fn radical_sign(size: f32, height: f32) -> impl IntoElement {
+    let width = size * 0.43;
+    // The hook is the same length whatever the sign's height: the radicand grows the
+    // stroke above it, not the tick below.
+    let hook = size * 0.53;
+    canvas(move || {
+        Painter::new()
+            .stroke_color(color(theme().foreground))
+            .line_width((size * 0.072).max(1.0))
+            .begin_path()
+            // The hook's tip, then the vertex under the radicand's baseline, then
+            // up to the box's own edge, so the stroke meets the bar's left end.
+            .move_to(width * 0.05, height - hook)
+            .line_to(width * 0.5, height * 0.99)
+            .line_to(width, height * 0.02)
+            .stroke()
+    })
+    .w(px(width))
+    .h(px(height))
+}
+
+/// How tall the sign is, in pixels: measured off the device over three radicands —
+/// one row is 2.0 cap heights, a raised exponent 2.7, and a stacked fraction 4.4
+/// (`√2`, `√(x²+2x−5)`, `√(1/2)` at 200% zoom). A cap is 0.71 of the font size, and
+/// the growth is not linear: a stacked row is taller than a lifted one, which is
+/// why the fit below bends.
+fn radical_height(size: f32, rows: u32) -> f32 {
+    let extra = rows.saturating_sub(1) as f32;
+    size * (1.38 + 0.18 * extra + 0.32 * extra * extra)
+}
+
+/// The device's page bar: the `1.1` tab, the document's name, the angle unit and
+/// the battery, in a charcoal strip 23 px tall measured off the handheld.
+///
+/// It is furniture — nothing here is a control of its own yet. The page arrows, the
+/// `+page` legend and the app switcher are page layouts, which are not built.
+fn page_bar(calc: Signal<Calc>) -> impl IntoElement + use<> {
+    let angle = move || match calc.get().settings().angle {
+        AngleUnit::Radian => "RAD",
+        AngleUnit::Degree => "DEG",
+        AngleUnit::Gradian => "GRAD",
+    };
+    // A document with unsaved changes carries a star before its name, as the
+    // device marks it.
+    let name = move || {
+        let model = calc.get();
+        if model.is_changed() {
+            format!("*{}", model.document_name())
+        } else {
+            model.document_name()
+        }
+    };
+    view()
+        .w_full()
+        .h(px(23.0))
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(4.0))
+        .bg(move || rgb(PAGE_BAR))
+        .child(
+            // The tab of page 1.1: white, and the one part of the bar the device
+            // lets a reader press to change page.
+            view()
+                .w(px(30.0))
+                .h(px(19.0))
+                .items_center()
+                .justify_center()
+                .bg(move || rgb(PAGE_TAB))
+                .child(
+                    text("1.1")
+                        .text_size(px(9.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || rgb(PAGE_INK)),
+                ),
+        )
+        .child(
+            // A long document name is clipped, not wrapped: the bar is 23 px tall and
+            // the device shortens the name rather than growing a second line.
+            view()
+                .flex_1()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(
+                    text(name)
+                        .whitespace_nowrap()
+                        .text_size(px(10.0))
+                        .text_color(move || rgb(PAGE_TEXT)),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    text(angle)
+                        .text_size(px(9.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || rgb(PAGE_TEXT)),
+                )
+                .child(battery()),
+        )
+}
+
+/// The battery, upright with its nub, as the device's own status glyph draws it.
+fn battery() -> impl IntoElement {
+    view()
+        .flex_col()
+        .items_center()
+        .child(view().w(px(5.0)).h(px(2.0)).bg(move || rgb(PAGE_TEXT)))
+        .child(
+            view()
+                .w(px(9.0))
+                .h(px(13.0))
+                .border_1()
+                .border_color(move || rgb(PAGE_TEXT))
+                .child(view().w_full().h_full().bg(move || rgb(PAGE_BATTERY))),
+        )
+}
+
+/// The block caret: a term in a box, and at the end of the line. It is sized from
+/// the text it stands in, so the caret in a root's notch is the notch's height.
+///
+/// It blinks, which is what tells a reader the line is live rather than a picture of
+/// one. With no blink given it stays lit: a history row's maths has no caret.
+fn caret(size: f32, blink: Option<Signal<bool>>) -> impl IntoElement {
+    view()
+        .w(px(2.0))
+        .h(px(size * 1.1))
+        .mx(px(1.5))
+        .rounded_full()
+        .bg(move || theme().primary)
+        .opacity(move || match blink {
+            Some(blink) if !blink.get() => 0.0_f32,
+            _ => 1.0_f32,
+        })
 }
 
 /// A line of entry text, drawn in 2D when it parses.
@@ -362,167 +674,243 @@ fn entry_math(input: &str, size: f32) -> Option<AnyElement> {
 }
 
 /// One history row: what was typed, and what came back.
-fn history_row(row: Row) -> impl IntoElement {
+fn history_row(row: Row, index: usize) -> impl IntoElement {
+    let odd = index % 2 == 1;
     view()
         .flex_row()
         .items_center()
         .justify_between()
         .w_full()
-        .px(px(10.0))
-        .py(px(3.0))
+        .gap(px(12.0))
+        // The device's row metrics, measured at 150% zoom: six pixels in on the
+        // left, ten out on the right, 32 tall, and no rule between rows — the
+        // alternating shading is the only separator it draws.
+        .pl(px(6.0))
+        .pr(px(10.0))
+        .py(px(7.0))
+        .bg(move || {
+            if odd {
+                theme().muted
+            } else {
+                theme().background
+            }
+        })
         .child(
             // The input is drawn from its own tree; a line that does not parse is
             // shown as typed, which is what it is.
-            entry_math(&row.input, 13.0).unwrap_or_else(|| {
+            entry_math(&row.input, 14.0).unwrap_or_else(|| {
                 text(row.input.clone())
-                    .text_size(px(13.0))
+                    .text_size(px(14.0))
                     .text_color(move || theme().muted_foreground)
                     .into_element()
             }),
         )
         .child(if row.failed {
             text(row.output.clone())
-                .text_size(px(13.0))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().destructive)
                 .into_element()
         } else {
             // An answer is maths too: `1/3` stacks, `√2` gets its bar.
-            entry_math(&row.output, 14.0)
-                .unwrap_or_else(|| text(row.output.clone()).text_size(px(14.0)).into_element())
+            entry_math(&row.output, 15.5)
+                .unwrap_or_else(|| {
+                    text(row.output.clone())
+                        .text_size(px(15.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .into_element()
+                })
         })
 }
 
-/// The entry line, with a block caret at the cursor.
+/// The entry line, with a crisp caret at the cursor.
+///
+/// A [`dynamic`] region, not an `if`: the content closure is built once, and a
+/// [`when`] branch is made again only when its condition *flips* — so a static tree
+/// answered "plain, maths, done" and then showed the first keystroke forever. This
+/// is made again on every change the line makes.
 fn entry_line(calc: Signal<Calc>) -> impl IntoElement + use<> {
-    let caret = view()
-        .w(px(2.0))
-        .h(px(20.0))
-        .mx(px(1.0))
-        .bg(move || theme().foreground);
-    // The whole line as maths, while the caret is at the end. Editing in the middle
-    // of a stacked expression would need a caret per box; the plain form is honest
-    // about not having that yet.
-    let whole = move || {
-        let model = calc.get();
-        if model.cursor() == model.entry().chars().count() {
-            entry_math(&model.entry(), 17.0)
-        } else {
-            None
-        }
-    };
+    // The caret blinks. The task lives as long as this build, so it goes with the
+    // line it was made for.
+    let blink = signal(true);
+    set_interval(Duration::from_millis(530), move || {
+        blink.update(|lit| *lit = !*lit);
+    });
     view()
         .flex_col()
-        .px(px(10.0))
-        .py(px(6.0))
-        .child(view().flex_row().items_center().children(match whole() {
-            Some(boxed) => vec![boxed, caret.into_element()],
-            None => vec![
-                text(move || {
-                    calc.get()
-                        .entry()
-                        .chars()
-                        .take(calc.get().cursor())
-                        .collect::<String>()
-                })
-                .text_size(px(17.0))
-                .into_element(),
-                caret.into_element(),
-                text(move || {
-                    let model = calc.get();
-                    let rest: String = model.entry().chars().skip(model.cursor()).collect();
-                    if rest.is_empty() {
+        .w_full()
+        .min_h(px(46.0))
+        .justify_center()
+        // The same insets as a row: the device writes the line where a row's
+        // maths starts.
+        .pl(px(6.0))
+        .pr(px(10.0))
+        .py(px(10.0))
+        .bg(move || theme().background)
+        .child(dynamic(move || {
+            let model = calc.get();
+            let entry = model.entry();
+            let at = model.cursor();
+            let rest: String = entry.chars().skip(at).collect();
+            let on_a_box = entry.chars().nth(at) == Some(study_calc_keypad::BOX);
+            // Maths at the end of the line, on a box, or with only boxes and closing
+            // brackets right of the caret, and only when the text makes a tree. A
+            // caret anywhere else would need a caret per box; the plain form is
+            // honest about not having that yet.
+            let right_of_caret = rest
+                .chars()
+                .all(|c| matches!(c, ')' | ']' | '}' | study_calc_keypad::BOX));
+            // Each `◻` in the text is a box in the picture, in the same order, so a
+            // click on one puts the caret at its place in the line.
+            let positions: Vec<usize> = entry
+                .chars()
+                .enumerate()
+                .filter(|(_, glyph)| *glyph == study_calc_keypad::BOX)
+                .map(|(index, _)| index)
+                .collect();
+            let mut slots = Slots {
+                positions: &positions,
+                caret: at,
+                drawn: 0,
+                calc: Some(calc),
+                blink: Some(blink),
+            };
+            let mut row = view().flex_row().items_center();
+            let whole = layout_entry(&entry);
+            // 1. The whole line, when the caret is somewhere the picture can put it:
+            //    at the end, in a box, or with only boxes and closing brackets after.
+            if let Some(boxed) = whole.as_ref().filter(|_| right_of_caret || on_a_box) {
+                row = row.child(math_slots(boxed, 18.0, &mut slots));
+                // The caret is drawn inside the box it is in.
+                if !on_a_box {
+                    row = row.child(caret(20.0, Some(blink)));
+                }
+                return row.into_element();
+            }
+            // 2. The caret is in the middle of the line: it is drawn in the maths
+            //    itself, inside the bracket or the value that holds it. This keeps
+            //    the shape whole — a `÷` to the left of the caret is still a fraction
+            //    — where cutting the text in two would invent a box beside it.
+            if let Some(boxed) = crate::mathbox::layout_caret(&entry, at) {
+                return row
+                    .child(math_slots(&boxed, 18.0, &mut slots))
+                    .into_element();
+            }
+            // 3. The shape, with the caret after it: the picture then only lies about
+            //    where the caret is, where the characters would lie about the maths.
+            if let Some(boxed) = whole {
+                return row
+                    .child(math_slots(&boxed, 18.0, &mut slots))
+                    .child(caret(20.0, Some(blink)))
+                    .into_element();
+            }
+            // 4. Nothing makes a tree: the characters, as typed.
+            row = row
+                .child(text(entry.chars().take(at).collect::<String>()).text_size(px(18.0)))
+                .child(caret(20.0, Some(blink)))
+                .child(
+                    text(if rest.is_empty() {
                         " ".to_string()
                     } else {
                         rest
-                    }
-                })
-                .text_size(px(17.0))
-                .into_element(),
-            ],
+                    })
+                    .text_size(px(18.0)),
+                );
+            row.into_element()
         }))
 }
 
+/// A compact status badge pill.
+fn status_pill(label: impl IntoReactive<SharedString>) -> impl IntoElement {
+    view()
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .bg(move || theme().background)
+        .border_1()
+        .border_color(move || theme().border)
+        .child(
+            text(label)
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground),
+        )
+}
+
 /// The strip under the entry line: the document settings, and any screen that is
-/// open but not built.
+/// open.
 fn status(calc: Signal<Calc>) -> impl IntoElement + use<> {
-    let label = move || {
+    let mode = move || match calc.get().settings().mode {
+        NumberMode::Exact => "EXACT",
+        NumberMode::Auto => "AUTO",
+        NumberMode::Approximate => "APPROX",
+    };
+    let vars = move || {
+        let count = calc.get().variables().names().len();
+        format!("{count} var{}", if count == 1 { "" } else { "s" })
+    };
+    let detail = move || {
         let model = calc.get();
-        let settings = model.settings();
-        let angle = match settings.angle {
-            AngleUnit::Radian => "RAD",
-            AngleUnit::Degree => "DEG",
-            AngleUnit::Gradian => "GRAD",
-        };
-        let mode = match settings.mode {
-            NumberMode::Exact => "EXACT",
-            NumberMode::Auto => "AUTO",
-            NumberMode::Approximate => "APPROX",
-        };
-        let document = if model.is_changed() {
-            format!("{}*", model.document_name())
-        } else {
-            model.document_name()
-        };
-        let mut base = format!(
-            "{angle}  {mode}  {} var  {document}",
-            model.variables().names().len()
-        );
-        // What the document last did — a save, an open, or why either failed. A
-        // silent failure here is a user who believes their work is saved.
+        let mut parts = Vec::new();
         if let Some(status) = model.status() {
-            base.push_str("   ");
-            base.push_str(status);
+            parts.push(status.to_string());
         }
         match model.pane() {
-            Pane::Scratchpad => base,
-            Pane::Variables => format!("{base}   vars"),
+            Pane::Scratchpad => {}
+            Pane::Variables => parts.push("vars".to_string()),
             Pane::Catalog => {
                 let rows = model.catalog_rows().len();
-                format!(
-                    "catalog   {} match{}   {}",
+                parts.push(format!(
+                    "catalog: {} match{}",
                     rows,
-                    if rows == 1 { "" } else { "es" },
-                    model.catalog_search()
-                )
+                    if rows == 1 { "" } else { "es" }
+                ));
             }
-            Pane::Settings => format!("{base}   settings"),
-            Pane::Menu | Pane::Trig => {
-                let what = if model.pane() == Pane::Menu {
-                    "menu"
-                } else {
-                    "trig"
-                };
-                format!(
-                    "{what}   {} entries   a row inserts it",
-                    model.picker_rows().len()
-                )
-            }
-            Pane::Prompt(prompt) => format!("{base}   {}", prompt.title().to_lowercase()),
-            Pane::Path(_) => {
-                let what = match model.pane() {
-                    Pane::Path(crate::calc::DocumentCommand::Open) => "open",
+            Pane::Settings => parts.push("settings".to_string()),
+            Pane::Menu => parts.push(format!("menu ({} items)", model.picker_rows().len())),
+            Pane::Trig => parts.push(format!("trig ({} items)", model.picker_rows().len())),
+            Pane::Prompt(prompt) => parts.push(prompt.title().to_lowercase()),
+            Pane::Path(cmd) => {
+                let what = match cmd {
+                    crate::calc::DocumentCommand::Open => "open",
                     _ => "save as",
                 };
-                format!(
-                    "{what}   {}   enter to confirm, esc to cancel",
-                    model.path_entry()
-                )
+                parts.push(format!("{what}: {}", model.path_entry()));
             }
             Pane::Graphs => match model.graph().curve.as_ref() {
                 Some(expression) => {
-                    format!("{expression}   {}", window_label(model.graph().window))
+                    parts.push(format!("{expression}  {}", window_label(model.graph().window)));
                 }
-                None => "Graphs   type f(x) and press enter".to_string(),
+                None => parts.push("type f(x) and press enter".to_string()),
             },
-            // Named rather than swallowed: v1 has no catalog, menu or app switcher.
-            Pane::NotBuilt(screen) => format!("{base}   [{} not built]", screen_name(screen)),
+            Pane::NotBuilt(screen) => parts.push(format!("[{} not built]", screen_name(screen))),
         }
+        parts.join("  ·  ")
     };
-    view().px(px(10.0)).py(px(5.0)).child(
-        text(label)
-            .text_size(px(11.0))
-            .text_color(move || theme().muted_foreground),
-    )
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .bg(move || theme().muted)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                // The angle unit and the document's name live in the page bar, as
+                // they do on the device, so the strip carries only what it cannot.
+                .gap(px(5.0))
+                .child(status_pill(mode))
+                .child(status_pill(vars)),
+        )
+        .child(
+            text(detail)
+                .text_size(px(11.0))
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 /// The window as the device's own status line writes it, near enough to read.
@@ -547,111 +935,172 @@ fn screen_name(screen: Screen) -> &'static str {
     }
 }
 
-/// The screen pane: history, the entry line, the status strip.
-fn screen(calc: Signal<Calc>) -> AnyElement {
-    // A conditional region, not an `if`: the pane changes long after this element
-    // is built, so the choice has to be re-made when the signal moves.
-    // One region per pane, each showing only while its condition holds. Nesting
-    // `when` inside another's `otherwise` renders nothing, so they are siblings.
+/// Shared card shell for the screen's active pane.
+fn pane_card() -> View {
     view()
-        .w(px(430.0))
-        .h(px(600.0))
+        .w_full()
+        .h_full()
         .flex_col()
-        .gap(px(6.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().background)
+        .shadow_sm()
+        .overflow_hidden()
+}
+
+/// Shared pane header bar.
+fn pane_header(title: impl IntoReactive<SharedString>) -> impl IntoElement {
+    view()
+        .w_full()
+        .px(px(14.0))
+        .py(px(10.0))
+        .border_b_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
+        .child(
+            text(title)
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+}
+
+/// Shared pane footer hint bar.
+fn pane_footer(hint: &'static str) -> impl IntoElement {
+    view()
+        .w_full()
+        .px(px(14.0))
+        .py(px(8.0))
+        .border_t_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().muted)
+        .child(
+            text(hint)
+                .text_size(px(11.0))
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
+/// The screen pane: tabs on top, and the active pane filling the rest.
+fn screen(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> AnyElement {
+    // One container with zero gap holds all conditional panes so inactive panes
+    // contribute zero spacing.
+    view()
+        .flex_1()
+        .h_full()
+        .flex_col()
+        .gap(px(8.0))
         .child(tabs(calc))
         .child(
-            when(
-                move || calc.get().pane() == Pane::Variables,
-                move || variables_pane(calc),
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || calc.get().pane() == Pane::Catalog,
-                move || catalog_pane(calc),
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || calc.get().pane() == Pane::Graphs,
-                move || graph_pane(calc),
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || calc.get().pane() == Pane::Settings,
-                move || settings_pane(calc),
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || matches!(calc.get().pane(), Pane::Prompt(_)),
-                move || match calc.get().pane() {
-                    Pane::Prompt(prompt) => prompt_pane(calc, prompt).into_element(),
-                    _ => view().into_element(),
-                },
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || matches!(calc.get().pane(), Pane::Menu | Pane::Trig),
-                move || picker_pane(calc),
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || matches!(calc.get().pane(), Pane::Path(_)),
-                move || match calc.get().pane() {
-                    Pane::Path(command) => path_pane(calc, command).into_element(),
-                    _ => view().into_element(),
-                },
-            )
-            .otherwise(view),
-        )
-        .child(
-            when(
-                move || calc.get().pane() == Pane::Scratchpad,
-                move || scratchpad(calc),
-            )
-            .otherwise(view),
+            view()
+                .flex_1()
+                .w_full()
+                .overflow_hidden()
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Variables,
+                        move || variables_pane(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Catalog,
+                        move || catalog_pane(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Graphs,
+                        move || graph_pane(calc, plot_size),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Settings,
+                        move || settings_pane(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || matches!(calc.get().pane(), Pane::Prompt(_)),
+                        move || match calc.get().pane() {
+                            Pane::Prompt(prompt) => prompt_pane(calc, prompt).into_element(),
+                            _ => view().hidden().into_element(),
+                        },
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || matches!(calc.get().pane(), Pane::Menu | Pane::Trig),
+                        move || picker_pane(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || matches!(calc.get().pane(), Pane::Path(_)),
+                        move || match calc.get().pane() {
+                            Pane::Path(command) => path_pane(calc, command).into_element(),
+                            _ => view().hidden().into_element(),
+                        },
+                    )
+                    .otherwise(|| view().hidden()),
+                )
+                .child(
+                    when(
+                        move || calc.get().pane() == Pane::Scratchpad,
+                        move || scratchpad(calc),
+                    )
+                    .otherwise(|| view().hidden()),
+                ),
         )
         .into_element()
 }
 
 /// The scratchpad: history, the entry line, the status strip.
 fn scratchpad(calc: Signal<Calc>) -> AnyElement {
-    view()
-        .flex_col()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
+    pane_card()
+        .child(page_bar(calc))
         .child(
             // A scroll view, not a list capped at ten rows: the device's own history
             // scrolls, and a user who cannot reach an answer they just computed has
             // lost it.
-            scroll().w_full().h(px(470.0)).child(
+            scroll().w_full().flex_1().child(
                 view()
                     .flex_col()
                     .w_full()
-                    .py(px(6.0))
-                    // `each` keeps a row's nodes when its key is unchanged, so typing
-                    // does not rebuild every line.
+                    .child(
+                        when(
+                            move || calc.get().history_all().is_empty(),
+                            || {
+                                view()
+                                    .w_full()
+                                    .py(px(48.0))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        text("Type an expression or use the keypad, then press Enter")
+                                            .text_size(px(13.0))
+                                            .text_color(move || theme().muted_foreground),
+                                    )
+                            },
+                        )
+                        .otherwise(view),
+                    )
                     .child(each(
                         move || calc.get().history_all().to_vec(),
                         |row: &Row| (row.input.clone(), row.output.clone()),
-                        |row, _index| history_row(row.get()),
+                        |row, index| history_row(row.get(), index.get()),
                     )),
             ),
         )
-        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(view().h(px(1.5)).bg(move || theme().border))
         .child(entry_line(calc))
         .child(view().h(px(1.0)).bg(move || theme().border))
         .child(status(calc))
@@ -664,76 +1113,104 @@ fn variables_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         let model = calc.get();
         let listing = model.variable_listing();
         if listing.is_empty() {
-            return vec![text("No variables")
-                .text_size(px(14.0))
-                .text_color(move || theme().muted_foreground)];
+            return vec![view()
+                .py(px(24.0))
+                .items_center()
+                .child(
+                    text("No variables stored yet")
+                        .text_size(px(13.5))
+                        .text_color(move || theme().muted_foreground),
+                )
+                .into_element()];
         }
         listing
             .into_iter()
             .map(|row| {
-                text(row)
-                    .text_size(px(15.0))
-                    .text_color(move || theme().foreground)
+                view()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(
+                        text(row)
+                            .text_size(px(14.5))
+                            .text_color(move || theme().foreground),
+                    )
+                    .into_element()
             })
-            .collect()
+            .collect::<Vec<AnyElement>>()
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
+    pane_card()
+        .child(pane_header("Variables"))
         .child(
-            view()
-                .px(px(10.0))
-                .py(px(6.0))
-                .child(text("Variables").text_size(px(13.0))),
-        )
-        .child(view().h(px(1.0)).bg(move || theme().border))
-        .child(view().flex_col().gap(px(4.0)).p(px(10.0)).children(rows()))
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text("a letter inserts that variable; esc leaves")
-                    .text_size(px(11.0))
-                    .text_color(move || theme().muted_foreground),
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .p(px(10.0))
+                    .child(dynamic(rows)),
             ),
         )
+        .child(pane_footer("Press a letter to insert that variable; Esc leaves"))
 }
 
-/// The app tabs: Calculator, Graphs — what the device reaches from Home.
+/// The app tabs: Calculator, Graphs — styled as a clean segmented control.
 fn tabs(calc: Signal<Calc>) -> impl IntoElement + use<> {
     let tab = move |label: &'static str, pane: Pane| {
         let lit = move || calc.get().pane() == pane;
         view()
             .focusable(false)
-            .px(px(12.0))
+            .cursor_pointer()
+            .px(px(14.0))
             .py(px(5.0))
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .bg(move || {
                 if lit() {
-                    theme().primary
+                    theme().background
                 } else {
-                    theme().muted
+                    theme().border
                 }
             })
-            .active(|style| style.opacity(0.7))
+            .hover(move |style| style.bg(theme().background))
+            .active(|style| style.opacity(0.8))
             .on_press(move || {
                 calc.update(|model| model.show(pane));
             })
-            .child(text(label).text_size(px(12.0)).text_color(move || {
-                if lit() {
-                    theme().primary_foreground
-                } else {
-                    theme().foreground
-                }
-            }))
+            .child(
+                text(label)
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if lit() {
+                            theme().foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+            )
     };
     view()
+        .w_full()
         .flex_row()
-        .gap(px(6.0))
-        .child(tab("Calculator", Pane::Scratchpad))
-        .child(tab("Graphs", Pane::Graphs))
+        .items_center()
+        .justify_between()
+        .child(
+            view()
+                .flex_row()
+                .gap(px(4.0))
+                .p(px(3.0))
+                .rounded(px(8.0))
+                .bg(move || theme().border)
+                .child(tab("Calculator", Pane::Scratchpad))
+                .child(tab("Graphs", Pane::Graphs)),
+        )
+        .child(
+            text("TI-Nspire CX II CAS")
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 /// The function catalog: what the engine answers, filtered as you type.
@@ -742,9 +1219,14 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
         let model = calc.get();
         let listing = model.catalog_rows();
         if listing.is_empty() {
-            return vec![text("no function matches")
-                .text_size(px(13.0))
-                .text_color(move || theme().muted_foreground)
+            return vec![view()
+                .py(px(24.0))
+                .items_center()
+                .child(
+                    text("No matching functions")
+                        .text_size(px(13.0))
+                        .text_color(move || theme().muted_foreground),
+                )
                 .into_element()];
         }
         let pick = model
@@ -759,10 +1241,11 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 let chosen = name == pick;
                 view()
                     .flex_row()
+                    .items_center()
                     .justify_between()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(3.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
                     .bg(move || {
                         if chosen {
                             theme().primary
@@ -770,59 +1253,81 @@ fn catalog_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
                             theme().background
                         }
                     })
-                    .child(text(name).text_size(px(13.0)).text_color(move || {
-                        if chosen {
-                            theme().primary_foreground
-                        } else {
-                            theme().foreground
-                        }
-                    }))
+                    .child(
+                        text(name)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if chosen {
+                                    theme().primary_foreground
+                                } else {
+                                    theme().foreground
+                                }
+                            }),
+                    )
                     .child(
                         text(shape)
                             .text_size(px(11.0))
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || {
+                                if chosen {
+                                    theme().primary_foreground
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
                     )
                     .into_element()
             })
             .collect::<Vec<AnyElement>>()
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
+    pane_card()
+        .child(pane_header("Catalog"))
         .child(
             view()
-                .px(px(10.0))
-                .py(px(6.0))
-                .child(text("Catalog").text_size(px(13.0))),
+                .px(px(12.0))
+                .py(px(8.0))
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(
+                    view()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(move || theme().muted)
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .child(
+                            text(move || {
+                                let search = calc.get().catalog_search().to_string();
+                                if search.is_empty() {
+                                    "Type to filter...".to_string()
+                                } else {
+                                    search
+                                }
+                            })
+                            .text_size(px(13.5))
+                            .text_color(move || {
+                                if calc.get().catalog_search().is_empty() {
+                                    theme().muted_foreground
+                                } else {
+                                    theme().foreground
+                                }
+                            }),
+                        ),
+                ),
         )
-        .child(view().h(px(1.0)).bg(move || theme().border))
         .child(
-            view().px(px(10.0)).py(px(4.0)).child(
-                text(move || {
-                    let search = calc.get().catalog_search().to_string();
-                    if search.is_empty() {
-                        "type to filter".to_string()
-                    } else {
-                        search
-                    }
-                })
-                .text_size(px(14.0))
-                .text_color(move || theme().foreground),
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .p(px(8.0))
+                    // `dynamic`, not `children`: the filter changes long after this is
+                    // built, and a plain `children` would freeze the first list.
+                    .child(dynamic(rows)),
             ),
         )
-        .child(view().h(px(1.0)).bg(move || theme().border))
-        .child(
-            view()
-                .flex_col()
-                .p(px(4.0))
-                // `dynamic`, not `children`: the filter changes long after this is
-                // built, and a plain `children` would freeze the first list.
-                .child(dynamic(rows)),
-        )
+        .child(pane_footer("Enter inserts top match; Esc leaves"))
 }
 
 /// A symbol menu: the entries a key offered, one press to pick.
@@ -840,9 +1345,10 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
                 let chosen = index == highlighted;
                 view()
                     .focusable(false)
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
                     .bg(move || {
                         if chosen {
                             theme().primary
@@ -850,7 +1356,14 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
                             theme().muted
                         }
                     })
-                    .active(|style| style.opacity(0.7))
+                    .hover(move |style| {
+                        if chosen {
+                            style
+                        } else {
+                            style.bg(theme().border)
+                        }
+                    })
+                    .active(|style| style.opacity(0.75))
                     .on_press(move || {
                         // The pad's `enter` is what commits a choice, so a click
                         // goes through the same key the device would use.
@@ -859,45 +1372,34 @@ fn prompt_pane(calc: Signal<Calc>, prompt: study_calc_keypad::Prompt) -> impl In
                             model.press(Key::Enter);
                         });
                     })
-                    .child(text(*choice).text_size(px(15.0)).text_color(move || {
-                        if chosen {
-                            theme().primary_foreground
-                        } else {
-                            theme().foreground
-                        }
-                    }))
+                    .child(
+                        text(*choice)
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if chosen {
+                                    theme().primary_foreground
+                                } else {
+                                    theme().foreground
+                                }
+                            }),
+                    )
                     .into_element()
             })
             .collect::<Vec<AnyElement>>()
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
+    pane_card()
+        .child(pane_header(prompt.title()))
         .child(
-            view()
-                .px(px(10.0))
-                .py(px(6.0))
-                .child(text(prompt.title()).text_size(px(13.0))),
-        )
-        .child(view().h(px(1.0)).bg(move || theme().border))
-        .child(
-            view()
-                .flex_col()
-                .gap(px(4.0))
-                .p(px(10.0))
-                .child(dynamic(rows)),
-        )
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text("enter inserts the highlight; esc leaves")
-                    .text_size(px(11.0))
-                    .text_color(move || theme().muted_foreground),
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .p(px(12.0))
+                    .child(dynamic(rows)),
             ),
         )
+        .child(pane_footer("Enter inserts the highlight; Esc leaves"))
 }
 
 /// The `menu` and `trig` screens: one list, a press to insert.
@@ -914,67 +1416,54 @@ fn picker_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
             .map(|(index, (insert, hint))| {
                 view()
                     .focusable(false)
+                    .cursor_pointer()
                     .flex_row()
+                    .items_center()
                     .justify_between()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(3.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
                     .bg(move || theme().background)
-                    .active(|style| style.opacity(0.7))
+                    .hover(|style| style.bg(theme().muted))
+                    .active(|style| style.opacity(0.75))
                     .on_press(move || {
                         calc.update(|model| model.pick(index));
                     })
                     .child(
                         text(insert)
-                            .text_size(px(13.0))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(move || theme().foreground),
                     )
                     .child(
                         text(hint)
-                            .text_size(px(11.0))
+                            .text_size(px(11.5))
                             .text_color(move || theme().muted_foreground),
                     )
                     .into_element()
             })
             .collect::<Vec<AnyElement>>()
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text(move || {
-                    if calc.get().pane() == Pane::Menu {
-                        "Menu".to_string()
-                    } else {
-                        "Trig".to_string()
-                    }
-                })
-                .text_size(px(13.0)),
-            ),
-        )
-        .child(view().h(px(1.0)).bg(move || theme().border))
+    pane_card()
+        .child(pane_header(move || {
+            if calc.get().pane() == Pane::Menu {
+                "Menu".to_string()
+            } else {
+                "Trig".to_string()
+            }
+        }))
         .child(
             scroll().w_full().flex_1().child(
                 view()
                     .flex_col()
-                    .p(px(4.0))
+                    .gap(px(2.0))
+                    .p(px(8.0))
                     // `dynamic`: the list is remade when the pane changes between menu
                     // and trig, which a plain `children` would freeze.
                     .child(dynamic(rows)),
             ),
         )
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text("a row inserts it; esc leaves")
-                    .text_size(px(11.0))
-                    .text_color(move || theme().muted_foreground),
-            ),
-        )
+        .child(pane_footer("Click a row to insert; Esc leaves"))
 }
 
 /// The path prompt: a file path being typed, which is how open and save reach a
@@ -984,44 +1473,42 @@ fn path_pane(
     command: crate::calc::DocumentCommand,
 ) -> impl IntoElement + use<> {
     let title = match command {
-        crate::calc::DocumentCommand::Open => "Open",
-        _ => "Save as",
+        crate::calc::DocumentCommand::Open => "Open Document",
+        _ => "Save Document As",
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
+    pane_card()
+        .child(pane_header(title))
         .child(
-            view()
-                .px(px(10.0))
-                .py(px(6.0))
-                .child(text(title).text_size(px(13.0))),
-        )
-        .child(view().h(px(1.0)).bg(move || theme().border))
-        .child(
-            view().px(px(10.0)).py(px(8.0)).child(
-                text(move || {
-                    let typed = calc.get().path_entry().to_string();
-                    if typed.is_empty() {
-                        "type a path".to_string()
-                    } else {
-                        typed
-                    }
-                })
-                .text_size(px(14.0))
-                .text_color(move || theme().foreground),
+            view().flex_1().p(px(16.0)).child(
+                view()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(move || theme().muted)
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .child(
+                        text(move || {
+                            let typed = calc.get().path_entry().to_string();
+                            if typed.is_empty() {
+                                "Type a file path...".to_string()
+                            } else {
+                                typed
+                            }
+                        })
+                        .text_size(px(14.0))
+                        .text_color(move || {
+                            if calc.get().path_entry().is_empty() {
+                                theme().muted_foreground
+                            } else {
+                                theme().foreground
+                            }
+                        }),
+                    ),
             ),
         )
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text("enter to confirm; esc leaves")
-                    .text_size(px(11.0))
-                    .text_color(move || theme().muted_foreground),
-            ),
-        )
+        .child(pane_footer("Enter to confirm; Esc to cancel"))
 }
 
 /// Doc → Settings: the document's own settings, one press per value.
@@ -1035,69 +1522,65 @@ fn settings_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
             .map(|(index, (name, value))| {
                 view()
                     .focusable(false)
+                    .cursor_pointer()
                     .flex_row()
+                    .items_center()
                     .justify_between()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(4.0))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(8.0))
                     .bg(move || theme().muted)
-                    .active(|style| style.opacity(0.7))
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .hover(|style| style.bg(theme().muted))
+                    .active(|style| style.opacity(0.75))
                     .on_press(move || {
                         calc.update(|model| model.cycle(index));
                     })
                     .child(
                         text(name)
-                            .text_size(px(13.0))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(move || theme().foreground),
                     )
                     .child(
-                        text(value)
-                            .text_size(px(13.0))
-                            .text_color(move || theme().primary),
+                        view()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(5.0))
+                            .bg(move || theme().background)
+                            .border_1()
+                            .border_color(move || theme().border)
+                            .child(
+                                text(value)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().primary),
+                            ),
                     )
                     .into_element()
             })
             .collect::<Vec<AnyElement>>()
     };
-    view()
-        .w(px(430.0))
-        .h(px(560.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .flex_col()
+    pane_card()
+        .child(pane_header("Document Settings"))
         .child(
-            view()
-                .px(px(10.0))
-                .py(px(6.0))
-                .child(text("Settings").text_size(px(13.0))),
-        )
-        .child(view().h(px(1.0)).bg(move || theme().border))
-        .child(
-            view()
-                .flex_col()
-                .gap(px(6.0))
-                .p(px(10.0))
-                .child(dynamic(rows)),
-        )
-        .child(
-            view().px(px(10.0)).py(px(6.0)).child(
-                text("press a row to change it; esc leaves")
-                    .text_size(px(11.0))
-                    .text_color(move || theme().muted_foreground),
+            scroll().w_full().flex_1().child(
+                view()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .p(px(12.0))
+                    .child(dynamic(rows)),
             ),
         )
+        .child(pane_footer("Press a row to cycle its value; Esc leaves"))
 }
-
-/// The plotting surface.
-const PLOT_W: f32 = 430.0;
-const PLOT_H: f32 = 470.0;
 
 /// Grid, axes and the sampled curve.
 ///
 /// Nothing here decides anything: which function and which window come from
 /// [`Calc::graph`](crate::Calc::graph), and the sampling is `study-calc-graph`'s.
-fn plot(calc: Signal<Calc>) -> Painter {
+fn plot(calc: Signal<Calc>, plot_w: f32, plot_h: f32) -> Painter {
     let model = calc.get();
     let window = model.graph().window;
     let points = model.graph().points(model.settings(), 700);
@@ -1108,28 +1591,28 @@ fn plot(calc: Signal<Calc>) -> Painter {
     let crossings = model.graph().crossings(model.settings());
     let selected = model.graph().crossing;
 
-    let across = |x: f64| ((x - window.x_min) / window.width() * f64::from(PLOT_W)) as f32;
-    let down = |y: f64| ((window.y_max - y) / window.height() * f64::from(PLOT_H)) as f32;
+    let across = |x: f64| ((x - window.x_min) / window.width() * f64::from(plot_w)) as f32;
+    let down = |y: f64| ((window.y_max - y) / window.height() * f64::from(plot_h)) as f32;
 
-    let grid = rgb(0xd8dbe0);
-    let axis = rgb(0x9aa0a8);
-    let ink = rgb(0x1f6feb);
-    let cursor = rgb(0xe0563a);
+    let grid = rgb(0xe2e8f0);
+    let axis = rgb(0x64748b);
+    let ink = rgb(0x2563eb);
+    let cursor = rgb(0xea580c);
 
     let mut painter = Painter::new()
         .fill_color(rgb(0xffffff))
-        .fill_rect(0.0, 0.0, PLOT_W, PLOT_H)
+        .fill_rect(0.0, 0.0, plot_w, plot_h)
         .stroke_color(grid)
         .line_width(1.0)
         .begin_path();
     // Ten columns and six rows, as the device's default grid.
     for step in 0..=10 {
-        let x = PLOT_W * step as f32 / 10.0;
-        painter = painter.move_to(x, 0.0).line_to(x, PLOT_H);
+        let x = plot_w * step as f32 / 10.0;
+        painter = painter.move_to(x, 0.0).line_to(x, plot_h);
     }
     for step in 0..=6 {
-        let y = PLOT_H * step as f32 / 6.0;
-        painter = painter.move_to(0.0, y).line_to(PLOT_W, y);
+        let y = plot_h * step as f32 / 6.0;
+        painter = painter.move_to(0.0, y).line_to(plot_w, y);
     }
     painter = painter
         .stroke()
@@ -1138,28 +1621,28 @@ fn plot(calc: Signal<Calc>) -> Painter {
         .begin_path();
     if window.x_min < 0.0 && window.x_max > 0.0 {
         let x = across(0.0);
-        painter = painter.move_to(x, 0.0).line_to(x, PLOT_H);
+        painter = painter.move_to(x, 0.0).line_to(x, plot_h);
     }
     if window.y_min < 0.0 && window.y_max > 0.0 {
         let y = down(0.0);
-        painter = painter.move_to(0.0, y).line_to(PLOT_W, y);
+        painter = painter.move_to(0.0, y).line_to(plot_w, y);
     }
     // Axis numbers, on the grid lines that are not the origin: without them the
     // plot has no scale. Canvas text, which is what `Painter::fill_text` is for.
-    painter = painter.fill_color(axis).font("9px Segoe UI");
+    painter = painter.fill_color(axis).font("10px Segoe UI");
     for step in 1..10 {
         let x = window.x_min + window.width() * step as f64 / 10.0;
         painter = painter.fill_text(
             &axis_label(x),
-            PLOT_W * step as f32 / 10.0 + 2.0,
-            PLOT_H - 3.0,
+            plot_w * step as f32 / 10.0 + 3.0,
+            plot_h - 4.0,
         );
     }
     for step in 1..6 {
         let y = window.y_max - window.height() * step as f64 / 6.0;
-        painter = painter.fill_text(&axis_label(y), 2.0, PLOT_H * step as f32 / 6.0 + 9.0);
+        painter = painter.fill_text(&axis_label(y), 4.0, plot_h * step as f32 / 6.0 + 10.0);
     }
-    painter = painter.stroke_color(ink).line_width(2.0).begin_path();
+    painter = painter.stroke_color(ink).line_width(2.2).begin_path();
 
     // A gap is a real thing: `1/x` at 0, and a root of a negative, break the path
     // rather than bridging it with a line that the function never draws.
@@ -1180,7 +1663,7 @@ fn plot(calc: Signal<Calc>) -> Painter {
     painter = painter
         .stroke()
         .stroke_color(cursor)
-        .line_width(1.0)
+        .line_width(1.5)
         .begin_path();
     // The second curve, so `Intersect` has something visible to talk about.
     if !second.is_empty() {
@@ -1225,7 +1708,7 @@ fn plot(calc: Signal<Calc>) -> Painter {
                 .stroke_color(cursor)
                 .line_width(1.5)
                 .begin_path()
-                .arc(px, py, 4.0, 0.0, std::f32::consts::TAU)
+                .arc(px, py, 4.5, 0.0, std::f32::consts::TAU)
                 .fill()
                 .stroke()
                 .begin_path();
@@ -1234,69 +1717,111 @@ fn plot(calc: Signal<Calc>) -> Painter {
     // The trace cursor: a vertical line where it stands.
     if let Some(x) = trace {
         let at = across(x);
-        painter = painter.move_to(at, 0.0).line_to(at, PLOT_H);
+        painter = painter.move_to(at, 0.0).line_to(at, plot_h);
     }
     painter.stroke()
 }
 
 /// The Graphs app.
-fn graph_pane(calc: Signal<Calc>) -> impl IntoElement + use<> {
-    view()
-        .w(px(PLOT_W))
-        .h(px(560.0))
-        .flex_col()
-        .gap(px(6.0))
-        .child(canvas(move || plot(calc)).w(px(PLOT_W)).h(px(PLOT_H)))
+fn graph_pane(calc: Signal<Calc>, plot_size: Signal<(f32, f32)>) -> impl IntoElement + use<> {
+    pane_card()
         .child(
             view()
-                .flex_row()
-                .gap(px(5.0))
-                .children(
-                    [
-                        ("trace", Analysis::Trace),
-                        ("zero", Analysis::Zero),
-                        ("min", Analysis::Minimum),
-                        ("max", Analysis::Maximum),
-                        ("dy/dx", Analysis::Slope),
-                        ("intersect", Analysis::Intersect),
-                    ]
-                    .into_iter()
-                    .map(|(label, what)| {
-                        view()
-                            .focusable(false)
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(4.0))
-                            .bg(move || theme().muted)
-                            .active(|style| style.opacity(0.7))
-                            .on_press(move || {
-                                calc.update(|model| model.analyse(what));
-                            })
-                            .child(text(label).text_size(px(12.0)))
-                            .into_element()
-                    }),
-                )
+                .w_full()
+                .flex_1()
+                .overflow_hidden()
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    let w = bounds.size.width.0;
+                    let h = bounds.size.height.0;
+                    let (cur_w, cur_h) = plot_size.get();
+                    if w > 10.0 && h > 10.0 && ((w - cur_w).abs() > 0.5 || (h - cur_h).abs() > 0.5)
+                    {
+                        plot_size.set((w, h));
+                    }
+                })
                 .child(
-                    text(move || calc.get().analysis().unwrap_or("").to_string())
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground),
+                    canvas(move || {
+                        let (w, h) = plot_size.get();
+                        plot(calc, w, h)
+                    })
+                    .w_full()
+                    .h_full(),
                 ),
         )
         .child(
             view()
+                .w_full()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(entry_line(calc))
+                .justify_between()
+                .gap(px(6.0))
+                .px(px(12.0))
+                .py(px(7.0))
+                .border_t_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().muted)
+                .child(
+                    view().flex_row().gap(px(5.0)).children(
+                        [
+                            ("Trace", Analysis::Trace),
+                            ("Zero", Analysis::Zero),
+                            ("Min", Analysis::Minimum),
+                            ("Max", Analysis::Maximum),
+                            ("dy/dx", Analysis::Slope),
+                            ("Intersect", Analysis::Intersect),
+                        ]
+                        .into_iter()
+                        .map(|(label, what)| {
+                            view()
+                                .focusable(false)
+                                .cursor_pointer()
+                                .px(px(9.0))
+                                .py(px(4.0))
+                                .rounded(px(5.0))
+                                .bg(move || theme().background)
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .hover(|style| style.bg(theme().muted))
+                                .active(|style| style.opacity(0.75))
+                                .on_press(move || {
+                                    calc.update(|model| model.analyse(what));
+                                })
+                                .child(
+                                    text(label)
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .into_element()
+                        }),
+                    ),
+                )
+                .child(
+                    text(move || calc.get().analysis().unwrap_or("").to_string())
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().primary),
+                ),
+        )
+        .child(view().h(px(1.0)).bg(move || theme().border))
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .pr(px(14.0))
+                .child(view().flex_1().child(entry_line(calc)))
                 .child(
                     text(move || {
                         let model = calc.get();
                         match model.graph().curve.as_ref() {
                             Some(expression) => expression.to_string(),
-                            None => "f1(x) = ".to_string(),
+                            None => "f1(x) =".to_string(),
                         }
                     })
                     .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(move || theme().muted_foreground),
                 ),
         )
@@ -1355,22 +1880,20 @@ fn column(calc: Signal<Calc>, keys: &[Key]) -> impl IntoElement + use<> {
         .children(keys.iter().map(|key| cap(calc, *key, CAP_W, CAP_H)))
 }
 
-/// The touchpad: a raised white block with the four directions on its edges and the
-/// centre click in the middle.
-///
-/// Drawn with layout rather than as a cross of separate buttons, because that is
-/// what the device is: one big pad, and the arrows are printed on it.
+/// The touchpad: a recessed graphite block with four directional arrows and a
+/// circular centre click button.
 fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
     let arrow = |key: Key| {
-        let size = 20.0;
         view()
             .focusable(false)
-            .w(px(size))
-            .h(px(size))
+            .cursor_pointer()
+            .w(px(28.0))
+            .h(px(24.0))
             .items_center()
             .justify_center()
-            .rounded(px(3.0))
-            .active(|style| style.opacity(0.5))
+            .rounded(px(5.0))
+            .hover(|style| style.bg(rgb(0x333b48)))
+            .active(|style| style.opacity(0.6))
             .on_press(move || {
                 calc.update(|model| {
                     model.press(key);
@@ -1379,19 +1902,23 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
             })
             .child(
                 text(key.legend())
-                    .text_size(px(12.0))
-                    .text_color(move || rgb(KEY_INK)),
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(move || rgb(0xcbd5e1)),
             )
     };
     let centre = view()
         .focusable(false)
-        .w(px(34.0))
-        .h(px(34.0))
+        .cursor_pointer()
+        .w(px(36.0))
+        .h(px(36.0))
         .items_center()
         .justify_center()
-        .rounded(px(6.0))
+        .rounded_full()
+        .bg(move || rgb(0x2d3442))
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || rgb(0x475569))
+        .hover(|style| style.bg(rgb(0x3b4454)))
         .active(|style| style.opacity(0.6))
         .on_press(move || {
             calc.update(|model| {
@@ -1402,18 +1929,20 @@ fn touchpad(calc: Signal<Calc>) -> impl IntoElement + use<> {
     view()
         .flex_col()
         .w(px(CAP_W * 3.0 + GAP * 2.0))
-        .h(px(CAP_H * 4.0 + GAP * 3.0))
+        .h(px((LEGEND_H + CAP_H) * 3.0 + GAP * 2.0))
         .items_center()
         .justify_center()
-        .gap(px(GAP))
-        .rounded(px(12.0))
-        .bg(move || rgb(KEY_FACE))
+        .gap(px(4.0))
+        .rounded(px(14.0))
+        .bg(move || rgb(0x232832))
+        .border_1()
+        .border_color(move || rgb(0x363d4d))
         .child(arrow(TOUCHPAD[0]))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(GAP))
+                .gap(px(12.0))
                 .child(arrow(TOUCHPAD[1]))
                 .child(centre)
                 .child(arrow(TOUCHPAD[3])),
@@ -1456,12 +1985,13 @@ fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
 
     view()
         .flex_col()
-        // A definite width, so the bands cannot drift apart and the wrap point is
-        // the keypad's real size.
-        .w(px(PAD_W))
-        .p(px(10.0))
-        .rounded(px(12.0))
+        .w(px(PAD_OUTER_W))
+        .p(px(PAD_PADDING))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(move || rgb(PAD_BORDER))
         .bg(move || rgb(PAD_BG))
+        .shadow_md()
         .gap(px(GAP))
         .child(
             view()
@@ -1473,14 +2003,12 @@ fn keypad(calc: Signal<Calc>) -> impl IntoElement + use<> {
                 .child(column(calc, TOP_RIGHT)),
         )
         .children(bands)
-        .child(view().h(px(8.0)))
+        .child(view().h(px(4.0)))
         .child(view().flex_col().gap(px(LETTER_GAP)).children(letters))
 }
 
-/// Under this width the keypad goes under the screen. It is the width at which the
-/// two side by side stop fitting: 430 (screen) + 12 (gap) + 345 (pad) + 20 (page
-/// padding), rounded up.
-const NARROW: f32 = 830.0;
+/// Under this width the keypad goes under the screen.
+const NARROW: f32 = 780.0;
 
 /// The app.
 #[component]
@@ -1490,15 +2018,16 @@ pub fn App() -> impl IntoElement {
     // size: a content-sized view reports its children's width, which is the screen
     // and keypad added up and therefore always "wide" — that is why the first attempt
     // never switched.
-    let width = signal(1024.0_f32);
+    let width = signal(1180.0_f32);
+    let plot_size = signal((640.0_f32, 440.0_f32));
     bind_keyboard(calc);
 
     app_window().id("study-calc").content(move || {
         view()
             .w_full()
             .h_full()
-            .p(px(10.0))
-            .bg(move || theme().background)
+            .p(px(14.0))
+            .bg(move || theme().muted)
             .text_color(move || theme().foreground)
             .on_layout(move |bounds: &Bounds<Points>| {
                 let measured = bounds.size.width.0;
@@ -1515,9 +2044,11 @@ pub fn App() -> impl IntoElement {
                     move || {
                         view()
                             .w_full()
+                            .h_full()
                             .flex_row()
-                            .gap(px(12.0))
-                            .child(screen(calc))
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(screen(calc, plot_size))
                             .child(keypad(calc))
                     },
                 )
@@ -1528,11 +2059,32 @@ pub fn App() -> impl IntoElement {
                         view()
                             .w_full()
                             .flex_col()
-                            .gap(px(8.0))
-                            .child(screen(calc))
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(view().w_full().h(px(500.0)).child(screen(calc, plot_size)))
                             .child(keypad(calc)),
                     )
                 }),
             )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::radical_height;
+
+    #[test]
+    fn the_radical_grows_as_the_device_does() {
+        // Measured on the handheld at 200% zoom, where one cap is 10 device pixels:
+        // `√2` is 20 tall, `√(x²+2x−5)` 27 and `√(1/2)` 45. Our 14 px font has the
+        // same 10 px cap, so those are the heights this should answer.
+        let one = radical_height(14.0, 1);
+        let lifted = radical_height(14.0, 2);
+        let stacked = radical_height(14.0, 3);
+        assert!((one - 19.5).abs() < 0.5, "{one}");
+        assert!((lifted - 26.5).abs() < 0.5, "{lifted}");
+        assert!((stacked - 44.5).abs() < 2.5, "{stacked}");
+        // A sign never gets shorter as the radicand grows.
+        assert!(one < lifted && lifted < stacked);
+    }
 }

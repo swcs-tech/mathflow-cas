@@ -928,6 +928,11 @@ impl Calc {
         self.keypad.apply(&Action::Move(motion));
     }
 
+    /// Puts the caret at a place in the line, which is what clicking a box does.
+    pub fn set_caret(&mut self, cursor: usize) {
+        self.keypad.set_cursor(cursor);
+    }
+
     /// Evaluates the entry line, records it, and clears it.
     ///
     /// An empty line does nothing: the device keeps the cursor where it was rather
@@ -1099,6 +1104,23 @@ mod tests {
         calc.move_caret(Motion::Start);
         calc.backspace();
         assert_eq!(calc.entry(), "12");
+    }
+
+    #[test]
+    fn a_click_on_a_box_puts_the_caret_there_and_the_next_key_fills_it() {
+        let mut calc = Calc::new();
+        calc.press(Key::Control);
+        calc.press(Key::Power);
+        assert_eq!(calc.entry(), "◻√(◻)");
+        assert_eq!(calc.cursor(), 0, "the caret starts in the notch");
+        // The `◻`es are at 0 and 3; a click on the radicand's box is a caret there.
+        calc.set_caret(3);
+        assert_eq!(calc.cursor(), 3);
+        calc.press(Key::Num9);
+        assert_eq!(calc.entry(), "◻√(9)", "the click chose which box to fill");
+        // And a click past the line stops at its end, not off it.
+        calc.set_caret(99);
+        assert_eq!(calc.cursor(), calc.entry().chars().count());
     }
 
     #[test]
@@ -1726,7 +1748,7 @@ mod tests {
         calc.press(Key::Second);
         assert!(calc.modifiers().second);
         calc.press(Key::Square);
-        assert_eq!(calc.entry(), "√()");
+        assert_eq!(calc.entry(), "√(◻)");
         assert_eq!(calc.modifiers(), Modifiers::default());
     }
 

@@ -4,3 +4,5 @@ ui-spike/shots/
 ui-spike/exact-demo/target/
 ui-spike/exact-demo/dist-windows/
 ui-spike/exact-demo/.exact/
+# packaged build for handing out; rebuild with `cargo build --release`
+dist/

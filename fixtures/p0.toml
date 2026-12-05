@@ -7,8 +7,60 @@
 # print a linear one.
 #
 # Fields: input, expected, and optional angle (deg|rad|grad), mode
-# (exact|approx), float (auto|fixN|sciN). Radians, exact and float=auto are the
-# defaults, as on the device.
+# (exact|approx), float (auto|floatN|fixN|sciN). Radians, exact and float=auto are
+# the defaults, as on the device.
+
+# --- Display Digits, measured 2026-12-05 (Float6/Normal/Radian, Auto) ---------
+#
+# The device's `FloatN` is N significant digits; `FixN` is N digits after the
+# point. Display Digits reaches **approximate** values only: an exact fraction,
+# an exact integer and an exact result keep their form under every setting.
+
+[[case]]
+input = "2^0.5"
+expected = "1.41421"
+float = "float6"
+
+[[case]]
+input = "2^0.5"
+expected = "1.4"
+float = "float2"
+
+[[case]]
+input = "2^0.5"
+expected = "1.41421356237"
+float = "float12"
+
+[[case]]
+input = "2^0.5"
+expected = "1.414"
+float = "fix3"
+
+[[case]]
+input = "1/3"
+expected = "1/3"
+float = "fix0"
+
+[[case]]
+input = "22/7"
+expected = "22/7"
+float = "fix12"
+
+[[case]]
+input = "123456789"
+expected = "123456789"
+float = "fix12"
+
+[[case]]
+input = "0.000123456"
+expected = "0.000123456000"
+float = "fix12"
+
+# Gradians, same session: a right angle is 100 and `sin(100)` is exactly 1.
+[[case]]
+input = "sin(100)"
+expected = "1"
+angle = "grad"
 
 # --- integers and precedence ------------------------------------------------
 

@@ -510,7 +510,7 @@ What the shell has now:
 
 | Piece | State |
 | --- | --- |
-| Screen pane | history rows (input and answer both in 2D), block caret, settings strip |
+| Screen pane | the device's page bar (`1.1` tab, the document's name, `RAD` + battery), history rows (input and answer both in 2D) on the device's row metrics, block caret, settings strip |
 | Keypad | **every physical key the CX II CAS has**, laid out from the photograph band for band; the geometry is *measured* (`.oracle/keys_measure.py` finds the key rectangles), and a test proves the pad covers `Key::ALL` |
 | Pad layout (2026-12-04) | three-column command band + touchpad block, the 3 × 4 digit grid with the function and operation columns beside it, split caps (`=∣trig`, `×∣÷`, `+∣−`, `catalog∣{}`), the four-row letter block and the space bar — drawn on the device's black body, not the theme's surface |
 | History | `each()`-keyed rows, `up`/`down` scrolling, newest window kept in view |
@@ -526,7 +526,9 @@ What the shell has now:
 
 Screenshots, all from the running app: `shell-maths.png`, `shell-graphs.png`,
 `shell-graph-analysis.png`, `shell-catalog.png`, `shell-variables.png`,
-`shell-pad-keys.png`, `shell-narrow.png`.
+`shell-pad-keys.png`, `shell-narrow.png`. The device screens the display was measured
+against are beside them: `device-page-header.png` (150% zoom) and `device-radical.png`
+(200%, holding `√(x²+2x−5)`, `√2` and `√(1/2)`).
 
 **The numpad's `+ - * /` work — by vendoring `nsh-core` with a five-key patch.**
 Measured 2026-12-04: `VK_ADD`, `VK_SUBTRACT`, `VK_MULTIPLY` and `VK_DIVIDE` typed
@@ -691,16 +693,144 @@ Still open, in the order they will bite:
 | Collecting like surds: `√2 + √8` stays `√2 + 2√2`, `π+π` stays `π + π` | `simplify`'s job by decision (Q2), so the CAS slice, not the display |
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
 
-| 8 fixtures of the 300 the gate wants (292 today) | the remaining capture batches: `Float1..12`/`Fix` rounding, Scientific/Engineering formats, Degree/Gradian, `.tns` — every query is written out in `docs/spec/oracle-sheet.md` |
+| 9 fixtures of the 300 the gate wants (292 today) | **closed 2026-12-05**: the number-format and angle batches were measured and nine cases added — 301 now. What is left of the sheet is the finance block and `convert()` |
 | **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
 | `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
-| `sin(15°)` is exact but `sin(π/12)` is not | the radian half of the trigonometry table, unmeasured on the device |
+| The exact radian trig table, and the *unexpanded* surd form the device prints | both measured 2026-12-05: `arcsin(1)` in Radian is `π/2` and `sin(π/12)` is `(√3−1)·√2/4`, where we answer `1.57079632679` and `sin(π / 12)`. So the table is not degrees-only, and the printed form is a product of surds rather than an expanded sum |
+| Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-05 — the number-format, angle and exponential batches captured; the corpus
+  reached 300.** One session against the trial, one Document Setting changed at a time,
+  every result read off the result column. Nine cases were added to `fixtures/p0.toml`
+  (292 → **301**), and three of the session's findings are corrections to what we
+  believed.
+  - **`FixN` is not `FloatN`.** `Float6` is six *significant* digits (`2^0.5` →
+    `1.41421`), `Fix3` is three *after the point* (`1.414`); at `Fix0`/`Fix3` a small
+    value switches to E-notation (`0.000123456` → `1.E-4`, `1.235E-4`) and keeps the
+    approximate dot (`1.`). `Fix12` still stops at twelve significant digits
+    (`1.41421356237`).
+  - **Display Digits and Exponential Format reach approximate values only.** `1/3`,
+    `22/7`, `123456789` and `sin(45)` print the same at `Float2` and `Fix12`; an exact
+    integer ignores Scientific too. Engineering always shows an exponent, `E0`
+    included, while Scientific trims trailing zeros (`1.5E0`, not `1.50000E0`).
+  - **The exact trigonometry is not degrees-only.** `arcsin(1)` in Radian is `π/2`, and
+    `sin(π/12)` is `(√3−1)·√2/4` — unexpanded, where the `sin(15)` capture recorded the
+    same value expanded. Our engine answers `1.57079632679` and `sin(π / 12)`, so this
+    is now a named code gap rather than an unmeasured corner.
+  - **Our `Fix` display has a bug the capture exposed:** `0.000123456` at `Fix3` prints
+    `0.000` and at `Fix0` prints `0` — a `Fix` mode must never print a bare zero, and
+    ours loses the value entirely. Recorded in `display.md` with the rest of the
+    divergences (the dot, the 12-digit cap, and `Float` using E-notation where the
+    device prints decimals).
+  - **Driver lessons, so the next session is not the same fight.** Opening Document
+    Settings from the *status bar* works with one click, but every click after it dies
+    if a modal is open — `EnumWindows` for a "Choose a language" dialog I had opened by
+    mis-clicking a menu item is how that was found. In the dialog, a combo is set by
+    clicking its arrow and then a *list item* (not `ENTER`, which can close the dialog
+    without applying), and `OK` is a coordinate, not the default key.
+
+- **2026-12-05 — the page's furniture and the drawn radical are the device's, measured.**
+  Two things were still the app's by admission: the radical's proportions were
+  eyeballed, and the page furniture was a desktop card. Both are now measured off the
+  running trial and drawn.
+  - **The radical was the wrong shape, not only the wrong size.** Typed `sqrt(2)`,
+    `sqrt(x^2+2x-5)` and `sqrt(1/2)` into the software and measured the signs at 200%
+    and 400% zoom: 20, 27 and 45 device px tall; 6 px wide; the stroke and the bar 1 px
+    each; the hook a **fixed** 7.5 px, so it sits at 0.62 of the height over `√2` and
+    0.72 over a raised exponent; the rising stroke within 7° of vertical. Ours was at
+    21° and 1.7× too short, which is why it read as a wide chevron.
+  - **The measurement found a real layout bug.** Over a raised exponent the sign grows
+    but our radicand stayed top-aligned in it, so the extra height hung *below* the
+    sign. The device keeps the bar 6.5 px above the caps over `√2` and 14 px above
+    them over `√(x²+2x−5)` — the radicand sits at the **bottom** of the box, and the
+    growth goes above the maths. That is `.justify_end()` plus a `min_h` on the body.
+  - **The growth is not linear in rows.** A raised exponent adds 0.7 of a cap, a
+    stacked fraction 2.5: `radical_height` is fitted through the three measured
+    heights, and a test pins them.
+  - **The page bar is the handheld's furniture:** 23 px of `#363636` with the 30 px
+    white `1.1` tab, the document's name centred (`*` when unsaved — it moved out of
+    the status strip, along with the angle pill, because the bar carries `RAD` there),
+    and the green battery behind its near-white outline.
+  - **Row metrics are the device's:** 32 px minimum, 6 px in from the left and 10 px
+    out from the right, and **no rules at all** — the alternating shading is the only
+    separator the device draws.
+  - **Captures recorded, not remembered:** `fixtures/oracle/screens/device-page-header.png`
+    (150%) and `device-radical.png` (200%, holding all three radicals), plus a
+    regenerated `shell-maths.png`; `docs/spec/display.md` carries the table of numbers.
+  - **Driven, not assumed.** Every number above came from typing into the trial and
+    measuring its own screen, and the drawing was checked the same way — the three
+    radicals in the app's history, screenshotted, then measured pixel by pixel against
+    the device's. Tests 334 → **335**, `clippy` clean.
+
+- **2026-12-05 — the entry line became the device's: drawn maths, real boxes, a caret
+  in the maths.** The display layer was rewritten against the handheld, and the reason
+  it had never looked like the device turned out to be three bugs, none of them in the
+  maths.
+  - **The line never drew at all.** The maths-or-characters choice lived in an `if`
+    inside the content closure, which NSH builds **once**: on an empty line it answered
+    "characters" at startup and stayed answered. Moving it into `when(...)` was not
+    enough either — a `when` branch is made again **only when its condition flips**, so
+    the line froze on `1` while the model held `123` (proved by pressing `enter`: the
+    history row printed `123`). `entry_line` is now a single `dynamic(...)` region, the
+    primitive the history, variables and catalog lists already use.
+  - **Boxes are places in the line, not glyphs.** Templates leave the device's `◻` in
+    the text (`Template::text`), the cursor lands on the first one, typing over one
+    *fills* it (`State::over_box`), and a digit typed in a root's notch becomes the
+    degree it stands for (`4` over `◻√(` is `⁴√(`). `x²` inserts `^2` and leaves the
+    cursor past it; `xⁿ` inserts `^◻` and, with nothing under it to stand on, a box for
+    the base as well (`◻^◻`, cursor in the exponent) — measured on the running app,
+    including that the base box can then be clicked and filled.
+  - **The layout knows what a box is.** `MathBox::Slot` is a box the line has (drawn
+    dashed, clickable: a press puts the caret at its place in the text), `Blank` is the
+    box the *picture* invents for an operator side with no value yet (drawn the same,
+    but not a place — which is what stopped an invented base box stealing the real
+    exponent box's click), and `Caret` is the caret standing in the maths.
+  - **The radical sign is drawn, not typed.** A font's `√` is a chevron at 18 px, which
+    beside a box reads as a check mark; it is now a canvas stroke — hook, rising stroke,
+    and a tip that ends on the bar — sized from the radicand's row count. The bar is the
+    body's top border, and the sign's tip now meets it.
+  - **A half-typed line still draws.** `layout_entry` repairs for the picture only:
+    unclosed brackets are closed, an empty group takes a box, and a side of an operator
+    with no value is a box. The grammar is untouched — this is display, not parsing.
+  - **The caret can stand anywhere in the maths.** `layout_caret` cuts the innermost
+    bracket holding the caret, or the *value* it stands in when no bracket does, and
+    splices the caret into the shape parsed around it: `√(0|)` keeps its sign and bar,
+    `1÷|34` stays a stacked fraction, `√(2+|3)` drops the invented box the caret itself
+    occupies. The display's order is now: whole line with the caret in place → caret
+    spliced into the shape → whole line with the caret after it → characters (only for
+    text that makes no tree at all).
+  - **The caret blinks** — 530 ms, a `set_interval` on a signal that the line's build
+    owns — and a box's caret blinks inside the box.
+  - **Two printing facts taken off the software's own screens**
+    (`fixtures/oracle/screens/approx-mode-and-errors.png`, `fix2-exact-vs-approx.png`):
+    the device prints multiplication as a middle dot (`2·3`) and writes lists, matrices
+    and arguments tight (`{1,2,4}`, `[1,2;3,4]`, `max(1,2)`). Both are the display's now
+    — the second one is also what the software writes in its own `.tns` text, so the
+    list fixture and the screen agree.
+  - **Implied multiplication became its own operator.** `BinOp::Implicit` is produced by
+    the parser for a factor with no sign in front of it, and multiplies exactly like `*`
+    (evaluator, eigen, and `SortD List1`, which reaches the command as a juxtaposition).
+    The *screen* draws it with no sign (`2x`, `3√2`, `2(3+4)`), while `2*3` keeps its
+    sign. The text printer deliberately does not follow the screen here: it prints
+    `2 * x` so that a printed answer still reads back as the same tree — `100(1e-4)`
+    tight-printed became `1001e-4`, which is a different number, and the round-trip
+    golden caught it.
+  - **Driven, not assumed.** Every piece was checked on the running app by screenshotting
+    its own window: `123` typed live, the `xⁿ` boxes, click-a-box-then-type,
+    `3√(0)` with the caret inside the radicand, `1÷34` with the caret in the
+    denominator, `2 + 3` from the pad, and the shipped `release-fast` binary in `dist/`.
+  - Tests 326 → **334**. `clippy` clean.
+  - Two shortcuts recorded instead of hidden: the placeholder names the grammar reads
+    are plain names (`_s`, `_b`, `_k`), so a user variable literally named `_s` would
+    draw as a box — the comment on the constant says when to give the parser a box atom
+    of its own; and the radical's proportions are eyeballed at one size, not measured
+    off the photograph.
 
 - **2026-12-04 — `Intersect` steps between crossings, and a doc that lied is fixed.**
   The version shipped an hour earlier named only the leftmost crossing, which is half

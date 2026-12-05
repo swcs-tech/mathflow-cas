@@ -9,6 +9,8 @@
 //! 3. A key's meaning never depends on the *value* of the entry line, only on the
 //!    cursor position (an empty line has no `del`), which is what makes this
 //!    testable without a screen.
+//! 4. A template leaves its [`BOX`]es in the line and the cursor on the first one;
+//!    typing over a box fills it instead of sitting beside it.
 //!
 //! Everything here is `Copy` data and a small `Vec`, so a UI can replay a session
 //! and a test can assert the same actions the device performs.
@@ -80,51 +82,55 @@ pub enum Action {
     NotModelled(&'static str),
 }
 
-/// Where the cursor lands inside a template's text. A caret, because `|` is
-/// itself an insertable character.
-const MARKER: char = '‸';
+/// The empty box a template leaves for its blank: `√(◻)`, `◻^◻`, `◻/`.
+///
+/// It stays in the line, as the device's box stays on the screen, and the display
+/// draws it as the device's dashed box. Typing over one fills it.
+pub const BOX: char = '◻';
 
 /// A two-dimensional template the keypad inserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Template {
-    /// `x²`: a power with the exponent blank.
+    /// `x²`: a power whose exponent is already `2`, with the cursor past it.
     Square,
-    /// `xⁿ`: a power with the exponent blank and the base left of it.
+    /// `xⁿ`: a power with the exponent blank, waiting to be typed.
     Power,
-    /// `√(`: a square root with the radicand bracketed.
+    /// `√(◻)`: a square root with an empty radicand.
     SquareRoot,
-    /// `∛(`: a cube root.
+    /// `∛(◻)`: a cube root.
     CubeRoot,
-    /// A fraction: the cursor goes to the numerator.
+    /// `◻/`: a fraction, with the cursor in the numerator.
     Fraction,
-    /// `|x|`.
+    /// `|◻|`.
     Absolute,
-    /// `10^`, the `EE` template.
+    /// `10^◻`, the `EE` template.
     TenPower,
-    /// `e^`, the exponential.
+    /// `e^◻`, the exponential.
     Exp,
-    /// `ⁿ√()`, the nth root with the degree in the notch.
+    /// `◻√(◻)`, the nth root with an empty degree in the notch.
     NthRoot,
 }
 
 impl Template {
-    /// The characters the template inserts, with a marker where the cursor goes.
+    /// The characters the template inserts, with [`BOX`] where a blank waits.
     ///
-    /// [`MARKER`] stands for the cursor and is removed when the template lands,
-    /// so the same table serves a test and the UI.
+    /// The cursor lands in the first box, so the same table serves a test and the
+    /// UI.
     #[must_use]
     pub fn text(self) -> &'static str {
         match self {
-            Template::Square => "^‸",
-            Template::Power => "^‸",
-            Template::SquareRoot => "√(‸)",
-            Template::CubeRoot => "∛(‸)",
-            Template::Fraction => "‸/",
-            Template::Absolute => "|‸|",
-            Template::TenPower => "10^‸",
-            Template::Exp => "e^‸",
+            // `x²` has already answered its own question, so the cursor goes past
+            // the `2`; `xⁿ` leaves it in the exponent to be typed.
+            Template::Square => "^2",
+            Template::Power => "^◻",
+            Template::SquareRoot => "√(◻)",
+            Template::CubeRoot => "∛(◻)",
+            Template::Fraction => "◻/",
+            Template::Absolute => "|◻|",
+            Template::TenPower => "10^◻",
+            Template::Exp => "e^◻",
             // The degree comes first, which is the order the glyph is printed in.
-            Template::NthRoot => "‸√()",
+            Template::NthRoot => "◻√(◻)",
         }
     }
 }
@@ -190,7 +196,7 @@ impl Prompt {
             Prompt::String => &[],
             // The template, not a bare `/`: a lone slash is a syntax error, which
             // is what the legend's `▫/▫` stands for.
-            Prompt::Fraction => &["‸/‸"],
+            Prompt::Fraction => &["◻/◻"],
             Prompt::Answer => &["ans"],
         }
     }
@@ -482,6 +488,12 @@ impl State {
         self.cursor
     }
 
+    /// Puts the cursor at a place in the line, which is what clicking a box in the
+    /// display does. A place past the end is the end.
+    pub fn set_cursor(&mut self, cursor: usize) {
+        self.cursor = cursor.min(self.line.len());
+    }
+
     /// The mode the keypad is in.
     #[must_use]
     pub fn mode(&self) -> Mode {
@@ -558,27 +570,58 @@ impl State {
 
     fn insert(&mut self, text: &str) {
         for character in text.chars() {
+            let character = self.over_box(character);
             self.line.insert(self.cursor, character);
             self.cursor += 1;
         }
     }
 
+    /// Types over an empty box instead of beside it, which is what fills a
+    /// template. A digit over the root's notch is the degree the device prints
+    /// there: `4` over `◻√(` is `⁴√(`.
+    fn over_box(&mut self, character: char) -> char {
+        if self.line.get(self.cursor) != Some(&BOX) {
+            return character;
+        }
+        self.line.remove(self.cursor);
+        if self.line.get(self.cursor) == Some(&'√') {
+            if let Some(degree) = superscript(character) {
+                return degree;
+            }
+        }
+        character
+    }
+
     fn insert_template(&mut self, text: &str) {
-        // `MARKER` is where the cursor lands; it is not part of the line.
-        let start = self.cursor;
-        let mut character_count = 0;
-        let mut landing = None;
+        // `xⁿ` with nothing under it leaves a box for the base as well, which is
+        // where the device shows one and which a click can then fill.
+        if text.starts_with('^')
+            && !self.line[..self.cursor]
+                .last()
+                .is_some_and(|last| ends_a_factor(*last))
+        {
+            self.line.insert(self.cursor, BOX);
+            self.cursor += 1;
+        }
+        // The boxes stay in the line, so the next keystroke fills one. `x²` has none:
+        // the exponent is already `2`.
+        let mut boxes = Vec::new();
         for character in text.chars() {
-            if character == MARKER {
-                landing = Some(start + character_count);
-                continue;
+            if character == BOX {
+                boxes.push(self.cursor);
             }
             self.line.insert(self.cursor, character);
             self.cursor += 1;
-            character_count += 1;
         }
+        // A power leaves the cursor in the exponent, which is the last box; every
+        // other template leaves it in the first.
+        let landing = if text.starts_with('^') {
+            boxes.last()
+        } else {
+            boxes.first()
+        };
         if let Some(landing) = landing {
-            self.cursor = landing;
+            self.cursor = *landing;
         }
     }
 
@@ -590,4 +633,29 @@ impl State {
             Motion::End => self.line.len(),
         }
     }
+}
+
+/// Whether a value ends here, so the next template has something to stand on.
+///
+/// `xⁿ` with one of these to its left needs no box for a base; with anything else
+/// (or nothing) it does.
+fn ends_a_factor(glyph: char) -> bool {
+    glyph.is_alphanumeric() || matches!(glyph, ')' | ']' | '}' | '!' | BOX)
+}
+
+/// A digit as the degree the device prints in a root's notch: `4` → `⁴`.
+fn superscript(digit: char) -> Option<char> {
+    Some(match digit {
+        '0' => '⁰',
+        '1' => '¹',
+        '2' => '²',
+        '3' => '³',
+        '4' => '⁴',
+        '5' => '⁵',
+        '6' => '⁶',
+        '7' => '⁷',
+        '8' => '⁸',
+        '9' => '⁹',
+        _ => return None,
+    })
 }

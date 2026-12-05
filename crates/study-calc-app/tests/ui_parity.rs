@@ -60,7 +60,9 @@ impl Case {
             };
         }
         if let Some(float) = &self.float {
-            settings.float = if let Some(digits) = float.strip_prefix("fix") {
+            settings.float = if let Some(digits) = float.strip_prefix("float") {
+                FloatMode::Float(digits.parse().expect("digits after float"))
+            } else if let Some(digits) = float.strip_prefix("fix") {
                 FloatMode::Fix(digits.parse().expect("digits after fix"))
             } else if let Some(digits) = float.strip_prefix("sci") {
                 FloatMode::Sci(digits.parse().expect("digits after sci"))

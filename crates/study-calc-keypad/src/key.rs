@@ -10,9 +10,10 @@
 //!
 //! ## What a key is not
 //!
-//! A key is not a character. `x²` is a key that inserts a *template* (a power with
-//! the cursor in the exponent), and `2nd` + `x²` inserts `√`. So the matrix holds
-//! [`Key`]s and the actions carry what to do, never a bare string.
+//! A key is not a character. `x²` is a key that inserts a *template* (the exponent
+//! `2`, cursor after it), `xⁿ` inserts a power waiting for its exponent, and `2nd` +
+//! `x²` inserts `√`. So the matrix holds [`Key`]s and the actions carry what to do,
+//! never a bare string.
 
 /// A physical key on the CX II CAS.
 ///
@@ -66,9 +67,9 @@ pub enum Key {
     Equals,
 
     // ---- The function column --------------------------------------------
-    /// `x²`, which inserts a power template.
+    /// `x²`, which inserts a square: the exponent `2`, cursor after it.
     Square,
-    /// `xⁿ`, the general power template.
+    /// `xⁿ`, the general power template, with the cursor in the exponent.
     Power,
     /// `(`, also the matrix bracket with `ctrl`.
     LeftParen,

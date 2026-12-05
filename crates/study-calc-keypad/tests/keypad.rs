@@ -62,7 +62,7 @@ fn second_var_types_the_store_sign() {
 #[test]
 fn second_changes_what_a_key_means() {
     // `2nd` + `x²` is a root, and `2nd` + `(` is a matrix bracket.
-    assert_eq!(type_keys(&[Key::Second, Key::Square]), "√()");
+    assert_eq!(type_keys(&[Key::Second, Key::Square]), "√(◻)");
     assert_eq!(type_keys(&[Key::Second, Key::LeftParen]), "[");
     assert_eq!(type_keys(&[Key::Second, Key::Num3]), "π");
 }
@@ -82,8 +82,8 @@ fn every_blue_legend_that_types_something_does_type_it() {
     for (keys, expected) in [
         (vec![Key::Control, Key::Exp], "ln("),
         (vec![Key::Control, Key::TenPower], "log("),
-        (vec![Key::Control, Key::Square], "√()"),
-        (vec![Key::Control, Key::Power], "√()"),
+        (vec![Key::Control, Key::Square], "√(◻)"),
+        (vec![Key::Control, Key::Power], "◻√(◻)"),
         (vec![Key::Control, Key::LeftParen], "["),
         (vec![Key::Control, Key::RightParen], "]"),
         (vec![Key::Control, Key::Var], "→"),
@@ -124,7 +124,7 @@ fn a_prompted_menu_offers_choices_and_every_one_parses() {
         for choice in prompt.choices() {
             // A choice is tried as a whole entry, around a value, and as a
             // template — every way a menu entry can land in the line.
-            let filled = choice.replace('‸', "1");
+            let filled = choice.replace(study_calc_keypad::BOX, "1");
             let alone = study_calc_parse::parse(&filled).is_ok();
             let around = study_calc_parse::parse(&format!("1{choice}2")).is_ok()
                 || study_calc_parse::parse(&format!("1{filled}")).is_ok();
@@ -151,12 +151,24 @@ fn the_answer_variable_round_trips_through_a_prompt() {
 }
 
 #[test]
-fn a_template_puts_the_cursor_inside_it() {
+fn a_general_power_puts_the_cursor_inside_its_exponent() {
     let mut keypad = State::new();
     keypad.press(Key::Num2);
+    keypad.press(Key::Power);
+    assert_eq!(keypad.line(), "2^◻");
+    assert_eq!(keypad.cursor(), 2, "the cursor is on the box in the exponent");
+}
+
+#[test]
+fn the_square_key_answers_its_own_exponent_and_leaves_the_cursor_past_it() {
+    let mut keypad = State::new();
+    keypad.press(Key::Num3);
     keypad.press(Key::Square);
-    assert_eq!(keypad.line(), "2^");
-    assert_eq!(keypad.cursor(), 2, "the cursor is in the exponent");
+    assert_eq!(keypad.line(), "3^2");
+    assert_eq!(keypad.cursor(), 3, "the cursor is past the 2, not before it");
+    // So the next key continues the line instead of the exponent.
+    keypad.press(Key::Plus);
+    assert_eq!(keypad.line(), "3^2+");
 }
 
 #[test]
@@ -290,22 +302,72 @@ fn a_key_with_no_action_says_so_instead_of_doing_nothing_silently() {
 }
 
 #[test]
-fn a_template_names_its_own_cursor_marker() {
-    assert_eq!(Template::Square.text(), "^‸");
-    assert_eq!(Template::SquareRoot.text(), "√(‸)");
-    assert_eq!(Template::TenPower.text(), "10^‸");
-    // No template may insert a marker as text.
-    for template in [
-        Template::Square,
-        Template::Power,
-        Template::SquareRoot,
-        Template::CubeRoot,
-        Template::Fraction,
-        Template::Absolute,
-        Template::TenPower,
+fn a_template_leaves_its_boxes_in_the_line_and_the_cursor_in_the_first() {
+    // `x²` has nothing left to ask; every other template has a box to fill.
+    assert_eq!(Template::Square.text(), "^2");
+    for (template, expected) in [
+        (Template::Power, "^◻"),
+        (Template::SquareRoot, "√(◻)"),
+        (Template::CubeRoot, "∛(◻)"),
+        (Template::Fraction, "◻/"),
+        (Template::Absolute, "|◻|"),
+        (Template::TenPower, "10^◻"),
+        (Template::Exp, "e^◻"),
+        (Template::NthRoot, "◻√(◻)"),
     ] {
-        assert_eq!(template.text().matches('‸').count(), 1, "{template:?}");
+        assert_eq!(template.text(), expected, "{template:?}");
+        let mut keypad = State::new();
+        keypad.press(Key::Num2);
+        keypad.apply(&Action::Template(template));
+        assert_eq!(keypad.line(), format!("2{expected}"), "{template:?}");
+        let landing = expected
+            .chars()
+            .position(|glyph| glyph == study_calc_keypad::BOX)
+            .unwrap_or_else(|| expected.chars().count());
+        assert_eq!(keypad.cursor(), 1 + landing, "{template:?}");
     }
+}
+
+#[test]
+fn a_power_with_nothing_under_it_leaves_a_box_for_the_base_too() {
+    let mut keypad = State::new();
+    keypad.press(Key::Power);
+    assert_eq!(keypad.line(), "◻^◻", "a box for the base, and one for the exponent");
+    assert_eq!(keypad.cursor(), 2, "the typing goes in the exponent");
+    // With a value to stand on there is no base box.
+    let mut keypad = State::new();
+    keypad.press(Key::Num3);
+    keypad.press(Key::Power);
+    assert_eq!(keypad.line(), "3^◻");
+    // And the base box is a place: the caret can be put in it and filled.
+    let mut keypad = State::new();
+    keypad.press(Key::Power);
+    keypad.set_cursor(0);
+    keypad.press(Key::Num9);
+    assert_eq!(keypad.line(), "9^◻");
+}
+
+#[test]
+fn typing_over_a_box_fills_it() {
+    let mut keypad = State::new();
+    keypad.press(Key::Control);
+    keypad.press(Key::Square);
+    assert_eq!(keypad.line(), "√(◻)", "the box waits for the radicand");
+    keypad.press(Key::Num9);
+    assert_eq!(keypad.line(), "√(9)", "the box is filled, not pushed aside");
+    assert_eq!(keypad.cursor(), 3);
+    assert!(study_calc_parse::parse(&keypad.line()).is_ok());
+}
+
+#[test]
+fn a_digit_in_the_roots_notch_is_the_degree_the_device_prints() {
+    let mut keypad = State::new();
+    keypad.press(Key::Control);
+    keypad.press(Key::Power);
+    assert_eq!(keypad.line(), "◻√(◻)");
+    keypad.press(Key::Num4);
+    assert_eq!(keypad.line(), "⁴√(◻)", "a digit in the notch is a degree");
+    assert!(study_calc_parse::parse("⁴√(16)").is_ok());
 }
 
 #[test]

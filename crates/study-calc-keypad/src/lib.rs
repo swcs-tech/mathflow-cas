@@ -29,7 +29,7 @@
 //! keypad.press(Key::Second);
 //! assert_eq!(keypad.modifiers(), Modifiers { second: true, ..Modifiers::default() });
 //! keypad.press(Key::Square);
-//! assert_eq!(keypad.line(), "√()");
+//! assert_eq!(keypad.line(), "√(◻)", "the box waits for the radicand");
 //! assert_eq!(keypad.modifiers(), Modifiers::default());
 //! ```
 
@@ -40,5 +40,5 @@ pub mod state;
 
 pub use key::Key;
 pub use state::{
-    action, Action, Context, Delete, Mode, Modifiers, Motion, Prompt, Screen, State, Template,
+    action, Action, Context, Delete, Mode, Modifiers, Motion, Prompt, Screen, State, Template, BOX,
 };

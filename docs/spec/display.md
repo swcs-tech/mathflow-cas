@@ -302,13 +302,130 @@ implement only the value form.
 The entry column shows the device's printed form (`sin⁻¹(1)`, a stacked `π/2`),
 which is the Textbook display mode — the answer is the same value either way.
 
+## The page, its furniture and the drawn radical
+
+Measured off the software's own screen at 150%, 200% and 400% zoom
+(`fixtures/oracle/screens/device-page-header.png`, `device-radical.png`), and quoted
+in **device pixels** — the scale the handheld's 320×240 screen is drawn at, so a
+measurement at 150% zoom is divided by 1.5, at 400% by 4.
+
+| Part | Measurement |
+| --- | --- |
+| Page content | 305 px wide inside a 320 px screen |
+| Title bar | 23 px tall, `#363636`, spanning the page |
+| Page tab | 30 px wide, white, its top 5 px below the bar's and its bottom hanging into the page, `1.1` centered on it |
+| Document name | centered, near-white, prefixed `*` when unsaved |
+| Angle unit | `RAD`, right of the name, before the battery |
+| Battery | 9 × 13 px body behind a 1 px near-white outline, 5 × 2 nub on top, filled `#29d23a` |
+| Close | a 7 px white `×` at the bar's right end |
+| Row height | 32 px minimum — 41 with a radical over a raised exponent, 60 over a stacked fraction |
+| Row text | 10 px cap height (a ~14 px font), vertically centered |
+| Row insets | 6 px from the page's left edge, 10 px from its right |
+| Row rules | none: rows are separated by shading, `#ffffff` and `#f7f7f7` |
+| Entry line | the same 32 px row, its caret 6 px in |
+
+### The radical sign
+
+| Part | Measurement |
+| --- | --- |
+| `√2` | 20 px tall |
+| `√(x²+2x−5)` | 27 px tall: a raised exponent grows the sign by 0.7 of a cap |
+| `√(1/2)` | 45 px tall: a stacked fraction grows it by 2.5 caps — the growth is **not** linear in rows |
+| Width | 6 px, from the hook's tip to the bar's left end |
+| Stroke and bar | 1 px each |
+| Bar to cap top | 6.5 px over `√2`, 14 px over the raised exponent: the radicand sits at the **bottom** of the sign, so the extra height is above the maths |
+| Bar overhang | ~5 px left of the text, ~5 px right of it |
+| Hook | 3 px across, 7.5 px down to the vertex — a fixed size, so it sits at 0.62 of the height over `√2` and 0.72 over the exponent |
+| Rising stroke | 3 px across 25 px up: within 7° of vertical |
+| Vertex | 3 px below the radicand's baseline |
+
+Both are drawn that way in `shell.rs`: the sign is a canvas stroke sized from the
+radicand's row count, and the history's furniture is the device's 23 px bar with its
+`1.1` tab, `RAD` and battery, over 32 px rows with no rules.
+
+## Number formats, measured 2026-12-05
+
+One session, `Float6` / `Normal` / `Radian` / `Auto` to start, one setting changed at
+a time. Every value below is the result column, verbatim.
+
+Display Digits reaches **approximate** values only, and the trial's `Float6` is six
+*significant* digits while `Fix6` is six *after the point* — the two words mean
+different things:
+
+| Display Digits | `1/3` | `22/7` | `2^0.5` | `123456789` | `0.000123456` |
+| --- | --- | --- | --- | --- | --- |
+| Float 2 | `1/3` | `22/7` | `1.4` | `123456789` | `1.2E-4` |
+| Float 6 (default) | `1/3` | `22/7` | `1.41421` | `123456789` | `0.000123` |
+| Float 12 | `1/3` | `22/7` | `1.41421356237` | `123456789` | `0.000123456` |
+| Fix 0 | `1/3` | `22/7` | `1.` | `123456789` | `1.E-4` |
+| Fix 3 | `1/3` | `22/7` | `1.414` | `123456789` | `1.235E-4` |
+| Fix 12 | `1/3` | `22/7` | `1.41421356237` | `123456789` | `0.000123456000` |
+
+Three rules come out of it, none of them obvious:
+
+- **An exact value ignores every digit setting.** `1/3`, `22/7` and `123456789` print
+the same at `Float2` and `Fix12`; so does `sin(45)` and `2^0.5` in Exact mode.
+- **`FixN` keeps the approximate dot** (`1.`, not `1`) and **switches to E-notation**
+when the decimals would not fit the value's magnitude: `0.000123456` is `1.E-4` at
+`Fix0` and `1.235E-4` at `Fix3`. A `Fix` mode never prints a bare zero.
+- **`Fix12` still stops at 12 significant digits**: `2^0.5` is `1.41421356237` (11
+decimals), not the 12 the setting asks for. The display carries twelve digits total.
+
+### Exponential Format
+
+With Display Digits back to `Float6`:
+
+| Format | `123456789.0` | `0.000123456` | `1.5` | `2^0.5` |
+| --- | --- | --- | --- | --- |
+| Normal | `1.23457E8` | `0.000123` | `1.5` | `1.41421` |
+| Scientific | `1.23457E8` | `1.23456E-4` | `1.5E0` | `1.41421E0` |
+| Engineering | `123.457E6` | `123.456E-6` | `1.5E0` | `1.41421E0` |
+
+Scientific is *always* an exponent, even `E0`, and trims trailing zeros (`1.5E0`, not
+`1.50000E0`); Engineering keeps the exponent a multiple of three. Normal prints plain
+decimals while they fit and falls back to E-notation — as `1.23457E8` shows, even for a
+value inside the display's width. An **exact** integer is untouched by all three:
+`123456789` prints `123456789`.
+
+### Angle
+
+| Angle | `arcsin(1)` | `arcsin(0.5)` | `sin(45)` | `sin(50)` / `sin(100)` |
+| --- | --- | --- | --- | --- |
+| Radian | `π/2` | | `sin(π/4)` → `√2/2` | |
+| Degree | `90` | `30.` | `√2/2` | |
+| Gradian | `100` | | | `√2/2` / `1` |
+
+Two corrections to what this file used to say:
+
+- **The radian quarter-turn is exact.** `arcsin(1)` in Radian is `π/2`, not a decimal,
+so the trigonometry table is not a degrees-only table.
+- **`sin(π/12)` is exact too**, and prints as the *unexpanded* product
+`(√3−1)·√2` over `4` — the same value as the `(√6−√2)/4` recorded earlier for
+`sin(15)`, printed as a product of surds rather than expanded. Ours answers
+`sin(π / 12)`, unevaluated, and that is now a code gap rather than an unknown.
+- `arcsin(0.5)` is `30.` with the dot only because `0.5` is an **approximate literal**
+in Auto; `arcsin(1)` has no dot.
+
+### Where our display still differs, measured the same day
+
+| Case | Device | Us |
+| --- | --- | --- |
+| `2^0.5` at `Fix0` | `1.` | `1` — the approximate dot is dropped |
+| `0.000123456` at `Fix0` | `1.E-4` | `0` — a `Fix` mode must never print a bare zero |
+| `0.000123456` at `Fix3` | `1.235E-4` | `0.000` — same cause: no E-notation fallback |
+| `2^0.5` at `Fix12` | `1.41421356237` | `1.414213562373` — we honour 12 decimals, the device caps at 12 digits |
+| `0.000123456` at `Float12` | `0.000123456` | `1.23456E-4` — we switch to E-notation where the device prints decimals |
+| `arcsin(1)` in Radian | `π/2` | `1.57079632679` — the exact radian table is missing |
+| `sin(π/12)` | `(√3−1)·√2/4` | `sin(π / 12)` — unevaluated |
+| `arcsin(1)` in Degree | `90` | `90.` — computed through radians, so it comes back approximate |
+
+The fixtures added for this batch are the cases we already match; the table above is
+what a later pass has to close.
+
 ## Still unmeasured
 
-- `Float1`…`Float12`, `Fix0`…`Fix12` exact rounding (half away from zero?) — the
-  rounding *functions* are measured above; the display modes are not.
-- Exponential Format = Scientific / Engineering.
-- Degree and Gradian templates beyond the ones already in the golden corpus
-  (`arcsin(1)` in Radian is `π/2`; degrees and gradians are still open).
 - Whether `round(Expr, Digits)` keeps exactness for an exact argument: we assume it
   does, matching `floor(3/2)` → `1`.
 - Complex format, units, lists, matrices, and the `.tns` page XML.
+- The exact half-away-from-zero tie in `FixN` display rounding: the modes are measured
+  above, the tie itself is not (`Fix2` on `1.005`).
