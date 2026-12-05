@@ -34,7 +34,10 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 /// Significant digits `Float` prints with, measured on the device: twelve.
 pub const SIGNIFICANT_DIGITS: usize = 12;
 
-/// Below this magnitude the device switches to an exponent (`1.E-4`).
+/// Below this magnitude the device's plain `Float` mode switches to an exponent.
+/// Measured 2026-12-05: `0.001` is `0.001` and `0.000999` is `9.99E-4`, while the
+/// numbered modes judge by their own decimals instead (`0.0001` is `0.0001` at
+/// Float6).
 const SMALLEST_DECIMAL: f64 = 1e-3;
 
 /// A calculator value.
@@ -496,6 +499,21 @@ impl Number {
     }
 }
 
+impl Number {
+    /// The coefficient `q` when this value is `q·π`, else `None`.
+    ///
+    /// Measured: the exact trigonometry is not degrees-only — `sin(π/12)` is
+    /// `(√3−1)·√2/4`, the same value as `sin(15°)` — so the radians path has to
+    /// recognise an argument written as a multiple of π and reuse the degree table.
+    #[must_use]
+    pub fn as_pi_multiple(&self) -> Option<BigRational> {
+        match self {
+            Number::Symbolic(expression) => expression.pi_multiple(),
+            _ => None,
+        }
+    }
+}
+
 /// `left op right` as one symbolic node; the caller has already applied the
 /// simplifications it knows.
 fn combine(op: BinOp, left: &Number, right: &Number) -> Number {
@@ -671,10 +689,12 @@ pub fn format(value: &Number, settings: &Settings) -> String {
             }
         }
         Number::Approx(number) => match settings.float {
-            FloatMode::Auto => format_auto(*number, SIGNIFICANT_DIGITS),
-            FloatMode::Float(digits) => format_auto(*number, usize::from(digits)),
-            FloatMode::Fix(digits) => format!("{number:.*}", usize::from(digits)),
-            FloatMode::Sci(digits) => format_sci(*number, usize::from(digits), false),
+            FloatMode::Auto => format_auto(*number, SIGNIFICANT_DIGITS, Some(SMALLEST_DECIMAL)),
+            FloatMode::Float(digits) => format_auto(*number, usize::from(digits), None),
+            FloatMode::Fix(digits) => format_fix(*number, usize::from(digits)),
+            // Measured: Scientific is always an exponent and trims trailing zeros —
+            // `1.5` is `1.5E0`, not `1.50000E0`.
+            FloatMode::Sci(digits) => format_sci(*number, usize::from(digits), true),
         },
     }
 }
@@ -758,30 +778,92 @@ fn format_exact(rational: &BigRational) -> String {
     format!("{}/{}", rational.numer(), rational.denom())
 }
 
-fn format_auto(number: f64, digits: usize) -> String {
+/// `FloatN`: `N` significant digits, except below one, where the device shows `N`
+/// *decimals* instead — measured, `0.000123456` is `0.000123` at Float6 and
+/// `0.000123456` at Float12. Past `10^N` it uses an exponent, and a value too small
+/// to reach even one digit at `N` decimals uses one too (`1.2E-4` at Float2).
+fn format_auto(number: f64, digits: usize, smallest: Option<f64>) -> String {
     if number == 0.0 {
         return "0.".to_string();
     }
     let magnitude = number.abs();
     // Compare magnitudes, not `log10`, which rounds `1e14 - 4 ulp` down to an
     // exponent of 13 and prints fifteen digits.
-    // Measured thresholds: `150000000000.` stays decimal, `1.5E12` does not;
-    // `0.001` stays decimal, `1.E-4` does not.
-    if magnitude >= 10f64.powi(digits as i32) || magnitude < SMALLEST_DECIMAL {
+    if magnitude < 1.0 {
+        // The plain `Float` mode keeps the device's fixed threshold; a numbered mode
+        // judges only by whether its own decimals would print a zero.
+        if smallest.is_some_and(|smallest| magnitude < smallest) {
+            return format_sci(number, digits.saturating_sub(1), true);
+        }
+        let text = format!("{number:.*}", digits);
+        if is_zero_text(&text) {
+            return format_sci(number, digits.saturating_sub(1), true);
+        }
+        return trim_zeros(text);
+    }
+    if magnitude >= 10f64.powi(digits as i32) {
         return format_sci(number, digits.saturating_sub(1), true);
     }
     let exponent = magnitude.log10().floor() as i32;
     let decimals = (digits as i32 - 1 - exponent).max(0) as usize;
-    let mut text = format!("{number:.*}", decimals);
+    let text = format!("{number:.*}", decimals);
     if text.contains('.') {
-        while text.ends_with('0') {
-            text.pop();
-        }
+        trim_zeros(text)
     } else {
         // An approximate whole number keeps a trailing dot, as the device shows it.
-        text.push('.');
+        format!("{text}.")
+    }
+}
+
+/// Whether a formatted number is all zeros (`0.000`, `-0.00`).
+fn is_zero_text(text: &str) -> bool {
+    text.chars()
+        .all(|glyph| matches!(glyph, '0' | '.' | '-'))
+}
+
+/// A decimal with its trailing zeros dropped, keeping the point: `1.500` → `1.5`.
+fn trim_zeros(mut text: String) -> String {
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
     }
     text
+}
+
+/// `FixN`: `N` digits after the point, at most [`SIGNIFICANT_DIGITS`] digits in all,
+/// the approximate dot kept, and an exponent where `N` decimals would print a zero.
+///
+/// Measured: `2^0.5` is `1.` at Fix0 and `1.41421356237` at Fix12 (eleven decimals —
+/// twelve digits, not twelve decimals); `0.000123456` is `1.E-4` at Fix0 and
+/// `1.235E-4` at Fix3, so a `Fix` mode never prints a bare zero.
+fn format_fix(number: f64, digits: usize) -> String {
+    if number == 0.0 {
+        return "0.".to_string();
+    }
+    let magnitude = number.abs();
+    let exponent = magnitude.log10().floor() as i32;
+    let decimals = if exponent >= 0 {
+        // Twelve digits in total is the cap: `1.414213562373` loses its last digit.
+        digits.min((SIGNIFICANT_DIGITS as i32 - 1 - exponent).max(0) as usize)
+    } else {
+        digits
+    };
+    let text = format!("{number:.*}", decimals);
+    if is_zero_text(&text) {
+        // Too small for `FixN` to show: an exponent keeps the value readable.
+        let mantissa = format_sci(number, digits, false);
+        let (mantissa, exponent) = mantissa.split_once('E').unwrap_or((&mantissa, "0"));
+        let mantissa = if mantissa.contains('.') {
+            mantissa.to_string()
+        } else {
+            format!("{mantissa}.")
+        };
+        return format!("{mantissa}E{exponent}");
+    }
+    if text.contains('.') {
+        text
+    } else {
+        format!("{text}.")
+    }
 }
 
 fn format_sci(number: f64, digits: usize, trim: bool) -> String {
@@ -853,15 +935,72 @@ mod tests {
     fn big_and_small_values_use_an_exponent() {
         let settings = Settings::default();
         assert_eq!(format(&Number::approx(1.5e20), &settings), "1.5E20");
-        assert_eq!(format(&Number::approx(2.5e-7), &settings), "2.5E-7");
-        // Measured: the threshold is 1e-3 and a whole mantissa keeps its dot.
+        // Measured 2026-12-05: the plain `Float` mode — our `Auto` — keeps a fixed
+        // threshold, so `0.001` stays decimal and `0.000999` does not.
         assert_eq!(format(&Number::approx(0.001), &settings), "0.001");
         assert_eq!(format(&Number::approx(0.0001), &settings), "1.E-4");
+        assert_eq!(format(&Number::approx(0.000999), &settings), "9.99E-4");
+        assert_eq!(format(&Number::approx(2.5e-7), &settings), "2.5E-7");
         assert_eq!(
             format(&Number::approx(150_000_000_000.0), &settings),
             "150000000000."
         );
         assert_eq!(format(&Number::approx(1.5e12), &settings), "1.5E12");
+    }
+
+    #[test]
+    fn float_six_is_six_decimals_below_one() {
+        // Measured: `0.000123456` is `0.000123` at Float6 — six decimals, three
+        // significant digits — and `1.2E-4` at Float2, where two decimals would
+        // print a zero.
+        let float6 = Settings {
+            float: FloatMode::Float(6),
+            ..Settings::default()
+        };
+        assert_eq!(format(&Number::approx(0.000123456), &float6), "0.000123");
+        assert_eq!(format(&Number::approx(2.5e-7), &float6), "2.5E-7");
+
+        let float2 = Settings {
+            float: FloatMode::Float(2),
+            ..Settings::default()
+        };
+        assert_eq!(format(&Number::approx(0.000123456), &float2), "1.2E-4");
+        assert_eq!(
+            format(&Number::approx(std::f64::consts::SQRT_2), &float2),
+            "1.4"
+        );
+    }
+
+    #[test]
+    fn fix_keeps_the_dot_caps_at_twelve_digits_and_never_prints_zero() {
+        let fix0 = Settings {
+            float: FloatMode::Fix(0),
+            ..Settings::default()
+        };
+        assert_eq!(format(&Number::approx(std::f64::consts::SQRT_2), &fix0), "1.");
+        // A `Fix` mode never prints a bare zero: a value too small to reach one
+        // decimal goes to an exponent, dot and all.
+        assert_eq!(format(&Number::approx(0.000123456), &fix0), "1.E-4");
+
+        let fix3 = Settings {
+            float: FloatMode::Fix(3),
+            ..Settings::default()
+        };
+        assert_eq!(format(&Number::approx(0.000123456), &fix3), "1.235E-4");
+
+        // Twelve digits in total, not twelve decimals.
+        let fix12 = Settings {
+            float: FloatMode::Fix(12),
+            ..Settings::default()
+        };
+        assert_eq!(
+            format(&Number::approx(std::f64::consts::SQRT_2), &fix12),
+            "1.41421356237"
+        );
+        assert_eq!(
+            format(&Number::approx(0.000123456), &fix12),
+            "0.000123456000"
+        );
     }
 
     #[test]

@@ -151,6 +151,61 @@ impl Expr {
         Expr::Literal(Literal::integer(value))
     }
 
+    /// The coefficient `q` when the expression is `q·π`, else `None`.
+    ///
+    /// Only the shapes a typed entry produces are handled: `π`, `-π`, `q·π`, `π/q`,
+    /// and the rational literal on either side of a product.
+    #[must_use]
+    pub fn pi_multiple(&self) -> Option<crate::BigRational> {
+        use crate::BigRational;
+        match self {
+            Expr::Name(name) if name == "pi" => {
+                Some(BigRational::from_integer(crate::BigInt::from(1)))
+            }
+            Expr::Neg(inner) => inner.pi_multiple().map(|q| -q),
+            Expr::Bin(op, left, right) => match op {
+                BinOp::Mul | BinOp::Implicit => {
+                    if let (Some(q), Some(r)) = (left.pi_multiple(), right.as_rational()) {
+                        return Some(q * r);
+                    }
+                    match (right.pi_multiple(), left.as_rational()) {
+                        (Some(q), Some(r)) => Some(q * r),
+                        _ => None,
+                    }
+                }
+                BinOp::Div => match (left.pi_multiple(), right.as_rational()) {
+                    (Some(q), Some(r)) if !r.is_zero() => Some(q / r),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The value when the expression is an exact rational, else `None`.
+    #[must_use]
+    pub fn as_rational(&self) -> Option<crate::BigRational> {
+        match self {
+            Expr::Literal(literal) => match literal.as_number(true) {
+                crate::Number::Exact(rational) => Some(rational),
+                _ => None,
+            },
+            Expr::Neg(inner) => inner.as_rational().map(|value| -value),
+            Expr::Bin(op, left, right) => {
+                let (left, right) = (left.as_rational()?, right.as_rational()?);
+                match op {
+                    BinOp::Add => Some(left + right),
+                    BinOp::Sub => Some(left - right),
+                    BinOp::Mul | BinOp::Implicit => Some(left * right),
+                    BinOp::Div if !right.is_zero() => Some(left / right),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// An exact rational, as a division of integer literals when it is not whole.
     #[must_use]
     pub fn rational(value: &BigRational) -> Self {

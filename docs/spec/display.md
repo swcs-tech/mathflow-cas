@@ -91,8 +91,9 @@ Neither threshold was what we assumed (`< 1e-5`, `>= 1e14`):
 | --- | --- | --- |
 | `0.01` | `0.01` | decimal |
 | `0.001` | `0.001` | decimal |
-| `0.0001` | `1.E-4` | exponent: `\|x\| < 1e-3` |
+| `0.0001` | `1.E-4` | exponent: `\|x\| < 1e-3` — this is the plain `Float` mode; Float6 prints `0.0001` |
 | `0.00001` | `1.E-5` | |
+| `0.000999` | `9.99E-4` | the threshold, confirmed from the other side |
 | `1.5*10^9` | `1500000000.` | 10 digits before the point |
 | `1.5*10^10` | `15000000000.` | |
 | `1.5*10^11` | `150000000000.` | 12 digits, still decimal |
@@ -178,6 +179,21 @@ Four things it refuses, which are as much a measurement as the answers:
 | `SortA({3,1,2})` | `"Error: Argument must be a variable name."` | `SortA`/`SortD` take a *list variable*, not a literal |
 | `SortD({3,1,2})` | same | |
 | `[1,2;3,4]^T` | `"Error: Invalid data type"` | transpose is not typed as `^T`; it needs the keyboard's `T` glyph |
+
+Measured again on 2026-12-05, the inversions put the device's own payment back in and
+each returns its argument, all carrying the approximate dot:
+
+| Input | Result |
+| --- | --- |
+| `tvmPmt(360,6,200000,0,12,12,1)` | `-1193.14` (paying at the beginning costs less) |
+| `tvmI(360,200000,tvmPmt(360,6,200000,0,12,12),0,12,12)` | `6.` |
+| `tvmPV(360,6,tvmPmt(360,6,200000,0,12,12),0,12,12)` | `200000.` |
+| `tvmN(6,200000,tvmPmt(360,6,200000,0,12,12),0,12,12)` | `360.` |
+| `tvmI(360,200000,0,0,12,12)` | `"Error: No sign change."` — named, not `undef` |
+| `irr(-100,{110})` | `10.` — the flows are a **list**, and the answer is a **percent** |
+| `irr(-100,110)` | `"Error: Argument must be a list"` |
+| `irr(-100,{110},1)` | same: `CFFreq` is a list too |
+| `convert(1_m,_ft)` | echoed, unevaluated: **`convert` is not a function**; the `▶` operator is the only form |
 
 We match the TVM signs, `norm` (both forms, exactly), `rowAdd`, `rowSwap`,
 `varSamp`, `varPop` and `5!` is still open. We do **not** yet match `stDevSamp` and
@@ -406,21 +422,41 @@ so the trigonometry table is not a degrees-only table.
 - `arcsin(0.5)` is `30.` with the dot only because `0.5` is an **approximate literal**
 in Auto; `arcsin(1)` has no dot.
 
-### Where our display still differs, measured the same day
+### What the same session found wrong, and what closing it changed
 
-| Case | Device | Us |
-| --- | --- | --- |
-| `2^0.5` at `Fix0` | `1.` | `1` — the approximate dot is dropped |
-| `0.000123456` at `Fix0` | `1.E-4` | `0` — a `Fix` mode must never print a bare zero |
-| `0.000123456` at `Fix3` | `1.235E-4` | `0.000` — same cause: no E-notation fallback |
-| `2^0.5` at `Fix12` | `1.41421356237` | `1.414213562373` — we honour 12 decimals, the device caps at 12 digits |
-| `0.000123456` at `Float12` | `0.000123456` | `1.23456E-4` — we switch to E-notation where the device prints decimals |
-| `arcsin(1)` in Radian | `π/2` | `1.57079632679` — the exact radian table is missing |
-| `sin(π/12)` | `(√3−1)·√2/4` | `sin(π / 12)` — unevaluated |
-| `arcsin(1)` in Degree | `90` | `90.` — computed through radians, so it comes back approximate |
+| Case | Device | Us, before | Us, now |
+| --- | --- | --- | --- |
+| `2^0.5` at `Fix0` | `1.` | `1` | `1.` |
+| `0.000123456` at `Fix0` | `1.E-4` | `0` | `1.E-4` |
+| `0.000123456` at `Fix3` | `1.235E-4` | `0.000` | `1.235E-4` |
+| `2^0.5` at `Fix12` | `1.41421356237` | `1.414213562373` | `1.41421356237` |
+| `0.000123456` at `Float12` | `0.000123456` | `1.23456E-4` | `0.000123456` |
+| `0.000123456` at `Float6` | `0.000123` | `1.23456E-4` | `0.000123` |
+| `arcsin(1)` in Radian | `π/2` | `1.57079632679` | `π / 2` |
+| `arcsin(1)` in Degree | `90` | `90.` | `90` |
+| `arcsin(1)` in Gradian | `100` | `100.` | `100` |
+| `sin(π/12)` | `(√3−1)·√2/4` | `sin(π / 12)` | `(√6 - √2) / 4` — same value, expanded |
 
-The fixtures added for this batch are the cases we already match; the table above is
-what a later pass has to close.
+The two rules behind the first six, now in `study-calc-value`:
+
+- **`FixN`** keeps the approximate dot, **never prints a bare zero** (a value too small
+  for its decimals goes to an exponent, `1.E-4`), and stops at **twelve digits in
+  all**, not twelve decimals.
+- **`FloatN`** shows N *decimals* below one (`0.000123` at Float6) and N *significant
+  digits* from one up; it only uses an exponent when N decimals would print a zero.
+  The plain **`Float`** mode (12 digits, our `Auto`) is different again: it keeps a
+  fixed 1e-3 threshold, so `0.001` is decimal and `0.000999` is `9.99E-4` — measured,
+  and the reason the two modes cannot share one rule.
+
+Two divergences remain, both recorded rather than fixed:
+
+- **The printed form of a surd product.** The device writes `(√3−1)·√2/4`; our
+  normal form expands the product to `(√6 - √2) / 4`. The value matches — this is Q2's
+  normal form, not the trigonometry.
+- **`round`-level float noise.** `tvmFV(360, 6, -200000, tvmPmt(…) , 12, 12)` is
+  `5.E-9` on the device and `0.` here: its arithmetic carries the last bits, ours
+  cancels exactly. Matching it would mean emulating the device's rounding, which is a
+  design decision, not a bug fix.
 
 ## Still unmeasured
 

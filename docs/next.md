@@ -4,7 +4,7 @@ The working list. Rewritten whenever an item closes; `PLAN.md` keeps the measure
 and the decisions, this file keeps the queue.
 
 State, 2026-12-05: **every v1 app runs**, the app owns a `.tns` document, the golden
-corpus is **301 cases**, and 338 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
+corpus is **320 cases**, and 340 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
 deferred past v1 by decision. The entry line now draws the device's maths — boxes,
 stacked shapes, a drawn radical, a caret that can stand inside any shape — and the page
 around it carries the device's own furniture: the `1.1` tab, `*name`, `RAD` + battery
@@ -24,17 +24,17 @@ Nothing is in flight.
 
 ## Close behind, when a capture session runs
 
-The batches the 2026-12-05 session measured disagree with our display in five places,
-and the exact radian trigonometry is missing outright. Both are named in `display.md`
-and in `PLAN.md`'s table; neither needs the trial except to confirm the fix:
+The oracle sheet is filled through row 40; what remains there is the `▶` conversion
+glyph (row 15), which only the device's menu can insert. Two measured divergences are
+recorded and not fixed, because fixing either is a design decision:
 
-- a `Fix` mode that prints `0` for a small value instead of `1.E-4`, drops the
-  approximate dot, and honours 12 decimals where the device caps at 12 digits;
-- `Float` using E-notation where the device prints decimals;
-- `arcsin(1)` in Radian (`π/2`) and `sin(π/12)` (`(√3−1)·√2/4`), which our engine leaves
-  approximate and unevaluated;
-- the rest of the oracle sheet — the finance block (rows 21–28) and `convert()` (row 15)
-  — which still needs the TI software running.
+- the printed *form* of a surd product — the device writes `(√3−1)·√2/4`, our normal
+  form expands it to `(√6 - √2) / 4`;
+- the device's float noise surfacing — `tvmFV(…)` is `5.E-9` there, exactly `0.` here.
+
+Also unbuilt: `convert()` does not exist on the device (it echoes), so nothing to add
+there, and the device **echoes an unknown function** (`asin(1)` → `asin(1)`) where we
+error — a display rule the sheet has now hit twice.
 
 ## Upstream reports worth filing
 

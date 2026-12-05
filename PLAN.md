@@ -694,7 +694,7 @@ Still open, in the order they will bite:
 | `Number::exact(n, 0)` panics | falls out of the CAS value type work |
 
 | 9 fixtures of the 300 the gate wants (292 today) | **closed 2026-12-05**: the number-format and angle batches were measured and nine cases added — 301 now. What is left of the sheet is the finance block and `convert()` |
-| **financial** is in; what is left from that row is `convert()` in function form, `SinReg`'s output shape, and the `T` transpose keystroke | signatures are in `catalog-status.md`; the numbers are in `display.md`. The rest is one catalog session — rows 15 and 44 of the sheet |
+| **financial** is in, and the 2026-12-05 session closed the rest of that row: `convert()` is **not** a function (it echoes; only `▶` converts), `irr` takes a list and answers a percent, and the TVM inversions match | signatures are in `catalog-status.md`; the numbers are in `display.md`. Still open from that family: `SinReg`'s output shape and the `T` transpose keystroke (rows 41–44 of the sheet) |
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
@@ -704,6 +704,40 @@ Still open, in the order they will bite:
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-05 — the five display divergences closed, and the oracle sheet finished.**
+  The last capture session left five places where our display disagreed with the
+  device, plus three display rules nobody had measured. All of them are now fixed,
+  tested and in the corpus.
+  - **`FixN` was the worst of them**: a `Fix` mode printed `0` for `0.000123456` — a
+    nonzero value shown as zero. It now keeps the approximate dot (`1.`), goes to an
+    exponent rather than a zero (`1.E-4`, `1.235E-4`), and stops at **twelve digits in
+    all**, not twelve decimals (`1.41421356237`).
+  - **`FloatN` shows N decimals below one**, not N significant digits —
+    `0.000123456` is `0.000123` at Float6 and `0.000123456` at Float12 — and only
+    reaches for an exponent when N decimals would print a zero.
+  - **The plain `Float` mode is not `FloatN` with N = 12.** Writing the new rule broke
+    two fixtures that had recorded `Float` correctly (`0.0001` → `1.E-4`), so the mode
+    was measured again: `0.001` is decimal, `0.000999` is `9.99E-4`, and `0.0001` is
+    `0.0001` at **Float6** but `1.E-4` at `Float`. The two modes judge the small end
+    differently, and our `Auto` follows `Float`.
+  - **The exact trigonometry is not degrees-only.** `arcsin(1)` is `90` / `100` / `π/2`
+    in degrees, gradians and radians, and `sin(π/12)` is the same exact value as
+    `sin(15°)`: a radian argument written as a multiple of π now reaches the same table
+    the degrees use. `sin(π/13)` still stays symbolic, as it should.
+  - **`irr` was wrong three ways, and the sheet found all three**: it took scalars where
+    the device demands a list (`"Error: Argument must be a list"`), answered a fraction
+    where the device answers a percent (`irr(-100,{110})` is `10.`), and its solver
+    called the sign-change failure `undef` where the device names it.
+  - **Three measured wordings now exist in code**: `"Error: Argument must be a list"`,
+    `"Error: No sign change."`, and the finance inversions' exactness. `convert()` is
+    **not** a function on the device — it echoes, and only the `▶` operator converts —
+    so nothing was added for it.
+  - **Two divergences recorded, not fixed**: the printed *form* of a surd product
+    (`(√3−1)·√2/4` vs our expanded `(√6 - √2) / 4`) and the device's float noise
+    (`tvmFV(…)` is `5.E-9` there, `0.` here). Fixing either is a design decision about
+    normal forms and arithmetic, not a display bug.
+  - Tests 338 → **340**, corpus 301 → **320**. `clippy` and `fmt` clean.
 
 - **2026-12-05 — the card body is binary: a correction, measured.** The authoring gap
   was recorded twice as "the `TIXC` name table gets out of step because a literal `<` in

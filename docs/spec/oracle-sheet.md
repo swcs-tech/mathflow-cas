@@ -79,14 +79,14 @@ future value — typed six ways:
 
 | # | Entry | Result |
 | --- | --- | --- |
-| 21 | `tvmPmt(360, 6, 200000, 0, 12, 12)` | |
-| 22 | `tvmPmt(360, 6, -200000, 0, 12, 12)` | does the sign flip with PV |
-| 23 | `tvmPmt(360, 6, 200000, 0, 12, 12, 1)` | what `PmtAt` = 1 changes (begin vs end) |
-| 24 | `tvmFV(360, 6, 200000, <pmt from 21>, 12, 12)` | note the argument order differs from `tvmPmt` |
-| 25 | `tvmI(360, 200000, <pmt from 21>, 0, 12, 12)` | does it invert to 6 |
-| 26 | `tvmPV(360, 6, <pmt from 21>, 0, 12, 12)` | does it invert to 200000 |
-| 27 | `tvmN(6, 200000, <pmt from 21>, 0, 12, 12)` | does it invert to 360 |
-| 28 | `tvmI(360, 200000, 0, 0, 12, 12)` | what an unsolvable system prints — that wording is a P2 deliverable |
+| 21 | `tvmPmt(360, 6, 200000, 0, 12, 12)` | `-1199.1` |
+| 22 | `tvmPmt(360, 6, -200000, 0, 12, 12)` | `1199.1` — the sign flips with `PV` |
+| 23 | `tvmPmt(360, 6, 200000, 0, 12, 12, 1)` | `-1193.14` — `PmtAt` = 1 pays at the beginning |
+| 24 | `tvmFV(360, 6, -200000, tvmPmt(360, 6, -200000, 0, 12, 12), 12, 12)` | `5.E-9` — the pmt put back in, and the float noise with it |
+| 25 | `tvmI(360, 200000, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)` | `6.` |
+| 26 | `tvmPV(360, 6, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)` | `200000.` |
+| 27 | `tvmN(6, 200000, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)` | `360.` |
+| 28 | `tvmI(360, 200000, 0, 0, 12, 12)` | `"Error: No sign change."` — a named failure, not `undef` |
 
 ## 4. Constants and units
 
@@ -99,8 +99,16 @@ software inserts them from a menu glyph.
 | 30 | `_g` | |
 | 31 | `_h` | |
 | 32 | `_G` | |
-| 33 | `convert(1_m, _ft)` | whether the function form exists as well as `▶` |
-| 34 | `3_m + 2_ft` | which side's unit wins |
+| 33 | `convert(1_m, _ft)` | **echoed, unevaluated** (`convert(1.·_m, 0.3048·_m)`): there is no `convert` function, only the `▶` operator. It also shows `_ft` = `0.3048·_m` |
+| 34 | `3_m + 2_ft` | which side's unit wins — measured: `3.6096·_m`, the left one |
+
+And `irr`, from the same session (catalog: `irr(CF0, CFList [,CFFreq])`):
+
+| Entry | Result |
+| --- | --- |
+| `irr(-100,110)` | `"Error: Argument must be a list"` |
+| `irr(-100,{110})` | `10.` — a **percent** per period, and the flows are a list |
+| `irr(-100,{110},1)` | `"Error: Argument must be a list"` — `CFFreq` is a list too |
 
 ## 5. Number formats (the second batch `PLAN.md` asks for)
 

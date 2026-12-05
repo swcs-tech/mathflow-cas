@@ -151,6 +151,21 @@ error = "needs a list"
 input = "dim(7)"
 error = "needs a list"
 
+# Measured 2026-12-05: `irr` needs the flows as a list, even when there is one, and
+# `CFFreq` is a list too. `tvmI` with no sign change names its failure instead of
+# printing `undef`.
+[[case]]
+input = "irr(-100,110)"
+error = "Argument must be a list"
+
+[[case]]
+input = "irr(-100,{110},1)"
+error = "Argument must be a list"
+
+[[case]]
+input = "tvmI(360,200000,0,0,12,12)"
+error = "No sign change"
+
 [[case]]
 input = "1_m + 1_s"
 error = "incompatible units"

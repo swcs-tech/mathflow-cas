@@ -61,6 +61,13 @@ pub enum EvalError {
     NotAWholeNumber(String),
     /// A list function was given something that is not a list.
     NotAList(String),
+    /// A list-taking finance function was given a scalar. Measured: the device
+    /// answers `"Error: Argument must be a list"` — a string, not a bare word like
+    /// `undef`.
+    ArgumentMustBeList,
+    /// A rate solver whose function never changes sign, so it has no root.
+    /// Measured: `tvmI(360,200000,0,0,12,12)` answers `"Error: No sign change."`
+    NoSignChange,
     /// A unit symbol the calculator does not know.
     UnknownUnit(String),
     /// A matrix function was given something that is not a matrix.
@@ -101,6 +108,8 @@ impl fmt::Display for EvalError {
                 write!(f, "{name} needs whole numbers")
             }
             EvalError::NotAList(name) => write!(f, "{name} needs a list"),
+            EvalError::ArgumentMustBeList => f.write_str("\"Error: Argument must be a list\""),
+            EvalError::NoSignChange => f.write_str("\"Error: No sign change.\""),
             EvalError::UnknownUnit(name) => write!(f, "unknown unit: {name}"),
             EvalError::NotAMatrix(name) => write!(f, "{name} needs a matrix"),
             EvalError::DomainError => f.write_str("\"Error: Domain error\""),
@@ -867,7 +876,7 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "irr",
-        arity: Arity::AtLeast(1),
+        arity: Arity::Range(2, 3),
         eval: |a, _| internal_rate(a),
     },
     Function {
@@ -1159,11 +1168,39 @@ pub fn function_names() -> Vec<&'static str> {
     FUNCTIONS.iter().map(|entry| entry.name).collect()
 }
 
+/// `sin`, `cos` and `tan` of a symbolic argument in radians, when the argument is a
+/// multiple of π and the table has the angle.
+fn exact_radian(name: &str, args: &[Number], settings: &Settings) -> Option<Number> {
+    if settings.angle != AngleUnit::Radian {
+        return None;
+    }
+    let which = match name {
+        "sin" => Trig::Sin,
+        "cos" => Trig::Cos,
+        "tan" => Trig::Tan,
+        _ => return None,
+    };
+    let [argument] = args else {
+        return None;
+    };
+    let turns = argument.as_pi_multiple()?;
+    let degrees = turns * BigRational::from_integer(BigInt::from(180));
+    exact_degrees(which, &degrees, settings)?.ok()
+}
+
 fn call(name: &str, args: &[Number], settings: &Settings) -> Result<Number, EvalError> {
     let entry = function(name).ok_or_else(|| EvalError::UnknownFunction(name.to_string()))?;
     // A symbol in the arguments has no float to work from: keep the call as a
     // symbol. `ln(e)` is `1` only after the CAS simplifies it, not here.
+    //
+    // The exact trigonometry is the exception, because a radian argument written as
+    // a multiple of π is a *known* angle: measured, `sin(π/12)` is
+    // `(√3−1)·√2/4` on the device, so π/12 has to reach the degrees table instead of
+    // being kept as `sin(π/12)`.
     if args.iter().any(|arg| arg.as_symbolic().is_some()) {
+        if let Some(answered) = exact_radian(name, args, settings) {
+            return Ok(answered);
+        }
         return Ok(Number::symbolic(Expr::Call(
             name.to_string(),
             args.iter().map(Number::to_expr).collect(),
@@ -1283,6 +1320,15 @@ fn inverse_trig(
     value: &Number,
     settings: &Settings,
 ) -> Result<Number, EvalError> {
+    // Measured: `arcsin(1)` is `90` in degrees, `100` in gradians and `π/2` in
+    // radians — exact, not a decimal with the approximate dot. Only an **exact**
+    // argument takes this path: `arcsin(0.5)` is `30.`, because `0.5` is an
+    // approximate literal in Auto.
+    if let Some(rational) = value.as_rational() {
+        if let Some(degrees) = exact_inverse(which, rational) {
+            return Ok(angle_in(degrees, settings));
+        }
+    }
     let argument = value.to_f64();
     if !(-1.0..=1.0).contains(&argument) && !matches!(which, InverseTrig::Atan) {
         return Err(EvalError::Math(MathError::Domain));
@@ -1298,6 +1344,90 @@ fn inverse_trig(
         AngleUnit::Gradian => radians.to_degrees() / 0.9,
     };
     approximate(degrees)
+}
+
+/// The exact angle, in degrees, that an inverse function answers for an exact
+/// argument — the values the device prints without a dot.
+fn exact_inverse(which: InverseTrig, value: &BigRational) -> Option<BigRational> {
+    let half = BigRational::new(BigInt::from(1), BigInt::from(2));
+    let one = BigRational::from_integer(BigInt::from(1));
+    let degrees = |value: i64| Some(BigRational::from_integer(BigInt::from(value)));
+    match which {
+        InverseTrig::Asin => {
+            if value == &one {
+                degrees(90)
+            } else if value == &half {
+                degrees(30)
+            } else if value.is_zero() {
+                degrees(0)
+            } else if value == &-half {
+                degrees(-30)
+            } else if value == &-one {
+                degrees(-90)
+            } else {
+                None
+            }
+        }
+        InverseTrig::Acos => {
+            if value == &one {
+                degrees(0)
+            } else if value == &half {
+                degrees(60)
+            } else if value.is_zero() {
+                degrees(90)
+            } else if value == &-half {
+                degrees(120)
+            } else if value == &-one {
+                degrees(180)
+            } else {
+                None
+            }
+        }
+        InverseTrig::Atan => {
+            if value == &one {
+                degrees(45)
+            } else if value.is_zero() {
+                degrees(0)
+            } else if value == &-one {
+                degrees(-45)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// An angle given in degrees, written in the document's unit: `90`, `100`, `π/2`.
+fn angle_in(degrees: BigRational, settings: &Settings) -> Number {
+    match settings.angle {
+        AngleUnit::Degree => Number::rational(degrees),
+        // 400 gradians to the turn.
+        AngleUnit::Gradian => {
+            Number::rational(degrees * BigRational::new(BigInt::from(10), BigInt::from(9)))
+        }
+        AngleUnit::Radian => {
+            if degrees.is_zero() {
+                return Number::integer(0);
+            }
+            let quarter_turns = degrees / BigRational::from_integer(BigInt::from(180));
+            let (numerator, denominator) = (quarter_turns.numer(), quarter_turns.denom());
+            let mut expression = if numerator == &BigInt::from(1) {
+                Expr::pi()
+            } else if numerator == &BigInt::from(-1) {
+                Expr::Neg(Box::new(Expr::pi()))
+            } else {
+                Expr::Bin(
+                    BinOp::Mul,
+                    Box::new(Expr::integer(numerator.to_i64().unwrap_or(1))),
+                    Box::new(Expr::pi()),
+                )
+            };
+            if let Some(divisor) = denominator.to_i64().filter(|divisor| *divisor != 1) {
+                expression = over(expression, divisor);
+            }
+            Number::symbolic(expression)
+        }
+    }
 }
 
 fn logarithm(value: &Number, base: f64) -> Result<Number, EvalError> {
@@ -1889,7 +2019,8 @@ fn tvm_interest(args: &[Number]) -> Result<Number, EvalError> {
     let (mut low, mut high) = (-0.999_999, 1.0);
     let mut low_value = worth(low);
     if low_value.signum() == worth(high).signum() {
-        return Err(EvalError::Math(MathError::Domain));
+        // Measured: the device names this, it does not print `undef`.
+        return Err(EvalError::NoSignChange);
     }
     for _ in 0..300 {
         let middle = (low + high) / 2.0;
@@ -2115,10 +2246,31 @@ fn net_present_value(args: &[Number]) -> Result<Number, EvalError> {
 /// `irr(cash0, cash1, …)`: the rate where the flows are worth nothing today,
 /// found by bisection over the rates that make sense.
 fn internal_rate(args: &[Number]) -> Result<Number, EvalError> {
+    // Measured: `irr(CF0, CFList)` — the flows after the first arrive as a **list**
+    // (`irr(-100,110)` is `"Error: Argument must be a list"`), and the answer is a
+    // **percent per period**: `irr(-100,{110})` is `10.`
     if args.len() < 2 {
-        return Err(EvalError::Math(MathError::Domain));
+        return Err(EvalError::ArgumentMustBeList);
     }
-    let flows: Vec<f64> = args.iter().map(Number::to_f64).collect();
+    let mut flows: Vec<f64> = vec![args[0].to_f64()];
+    match args.get(1) {
+        Some(Number::List(items)) => flows.extend(items.iter().map(Number::to_f64)),
+        _ => return Err(EvalError::ArgumentMustBeList),
+    }
+    // `CFFreq` repeats each flow: the catalog's `irr(CF0, CFList [,CFFreq])`. It is
+    // a list too; a scalar there is the same refusal the device gave for `,1`.
+    if let Some(frequency) = args.get(2) {
+        let Number::List(counts) = frequency else {
+            return Err(EvalError::ArgumentMustBeList);
+        };
+        let mut repeated = vec![flows[0]];
+        for (flow, count) in flows.iter().skip(1).zip(counts.iter()) {
+            for _ in 0..count.to_f64().max(0.0) as usize {
+                repeated.push(*flow);
+            }
+        }
+        flows = repeated;
+    }
     let present = |rate: f64| -> f64 {
         flows
             .iter()
@@ -2129,7 +2281,7 @@ fn internal_rate(args: &[Number]) -> Result<Number, EvalError> {
     let (mut low, mut high) = (-0.999_999, 1.0e3);
     let (mut low_value, high_value) = (present(low), present(high));
     if low_value.signum() == high_value.signum() {
-        return Err(EvalError::Math(MathError::Domain));
+        return Err(EvalError::NoSignChange);
     }
     for _ in 0..300 {
         let middle = (low + high) / 2.0;
@@ -2144,7 +2296,8 @@ fn internal_rate(args: &[Number]) -> Result<Number, EvalError> {
             break;
         }
     }
-    approximate((low + high) / 2.0)
+    // The device reports the internal rate as a percentage, not a fraction.
+    approximate((low + high) / 2.0 * 100.0)
 }
 
 /// `LogReg(xs, ys)` → `{a, b}` for `y = a + b·ln x`.
@@ -3024,11 +3177,19 @@ mod tests {
 
     #[test]
     fn inverse_trigonometry_follows_the_angle_unit() {
+        // Measured 2026-12-05: an **exact** argument answers an exact angle in every
+        // unit — `90`, `100`, `π/2` — and only an approximate literal keeps the dot.
         let radians = Settings::default();
-        assert_eq!(shown("arcsin(1)", &radians), "1.57079632679");
+        assert_eq!(shown("arcsin(1)", &radians), "π / 2");
+        assert_eq!(shown("arcsin(1/2)", &radians), "π / 6");
         let degrees = Settings::degrees();
-        assert_eq!(shown("arcsin(1)", &degrees), "90.");
+        assert_eq!(shown("arcsin(1)", &degrees), "90");
         assert_eq!(shown("arcsin(0.5)", &degrees), "30.");
+        let gradians = Settings {
+            angle: AngleUnit::Gradian,
+            ..Settings::default()
+        };
+        assert_eq!(shown("arcsin(1)", &gradians), "100");
     }
 
     #[test]

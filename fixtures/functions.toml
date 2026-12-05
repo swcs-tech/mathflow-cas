@@ -109,16 +109,16 @@ expected = "0."
 [[case]]
 input = "arcsin(1)"
 angle = "deg"
-expected = "90."
+expected = "90"
 
 [[case]]
 input = "arcsin(1)"
-expected = "1.57079632679"
+expected = "π / 2"
 
 [[case]]
 input = "arctan(1)"
 angle = "deg"
-expected = "45."
+expected = "45"
 
 # Q2's normal form, applied by `sqrt`: the square part comes out of the root
 # (`√50 = 5√2`) and the denominator comes out of it (`√(5/3)` is `√15 / 3`).
@@ -414,9 +414,13 @@ expected = "0.125"
 input = "npv(0.1,-100,60,60)"
 expected = "4.13223140496"
 
+# Measured 2026-12-05: `irr` takes CF0 and then a **list** of flows, and answers a
+# **percent** per period: `irr(-100,{110})` is `10.` at the trial's Float6. A scalar
+# second argument is refused (`"Error: Argument must be a list"`, in `errors.toml`).
 [[case]]
-input = "irr(-100,110)"
-expected = "0.0999999999997"
+input = "irr(-100,{110})"
+expected = "10."
+float = "float6"
 
 [[case]]
 input = "invT(0.975,10)"
@@ -595,15 +599,73 @@ expected = "[1, 2; 4, 6]"
 input = "rowSwap([1,2;3,4],1,2)"
 expected = "[3, 4; 1, 2]"
 
-# Measured: tvmPmt(360, 6, 200000, 0, 12, 12) is -1199.1 at the device's Float6,
-# with the sign convention "cash in is positive". We print 12 digits by default.
+# Measured 2026-12-05 on the trial, at its own Float6: the sign convention is
+# "cash in is positive", and `PmtAt` = 1 pays at the beginning of the period.
 [[case]]
 input = "tvmPmt(360, 6, 200000, 0, 12, 12)"
-expected = "-1199.10105031"
+expected = "-1199.1"
+float = "float6"
 
 [[case]]
 input = "tvmPmt(360, 6, -200000, 0, 12, 12)"
-expected = "1199.10105031"
+expected = "1199.1"
+float = "float6"
+
+[[case]]
+input = "tvmPmt(360, 6, 200000, 0, 12, 12, 1)"
+expected = "-1193.14"
+float = "float6"
+
+# The inversions put the device's own payment back in, and each returns the argument
+# it was given: `-1199.1`, `200000.`, `360.` and `6.` all carry the approximate dot.
+[[case]]
+input = "tvmI(360, 200000, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)"
+expected = "6."
+float = "float6"
+
+[[case]]
+input = "tvmPV(360, 6, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)"
+expected = "200000."
+float = "float6"
+
+[[case]]
+input = "tvmN(6, 200000, tvmPmt(360, 6, 200000, 0, 12, 12), 0, 12, 12)"
+expected = "360."
+float = "float6"
+
+# Measured: the exact trigonometry is not degrees-only. `sin(π/12)` is the same exact
+# value as `sin(15°)`; the device prints it as the unexpanded product
+# `(√3−1)·√2/4`, and our normal form expands the product, so the *value* matches and
+# the printed form does not (`docs/spec/display.md`).
+[[case]]
+input = "sin(pi/12)"
+expected = "(√6 - √2) / 4"
+angle = "rad"
+
+[[case]]
+input = "sin(pi/4)"
+expected = "√2 / 2"
+angle = "rad"
+
+[[case]]
+input = "cos(pi/2)"
+expected = "0"
+angle = "rad"
+
+[[case]]
+input = "arcsin(1)"
+expected = "π / 2"
+angle = "rad"
+
+[[case]]
+input = "arcsin(1)"
+expected = "90"
+angle = "deg"
+
+[[case]]
+input = "arcsin(1)"
+expected = "100"
+angle = "grad"
 
 # Measured: a negative base with an odd denominator takes the real root.
 [[case]]
