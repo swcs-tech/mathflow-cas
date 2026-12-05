@@ -10,14 +10,15 @@
 //!   they came out of the file. Saving re-deflates and re-encrypts those bytes
 //!   untouched, so a document that was opened keeps every entry it had.
 //!
-//! Why a page is never authored *with* rows: a row's `<sp:entr>` carries TI's
-//! binary expression encoding, which is a different format from `TIXC`. Measured on
-//! `session1.tns`, the early rows hold plain text (`8^(1/3)`) and later ones hold
-//! bytes such as `mRow\xfa2\xca…` that contain literal `0x0C`, `0x0E` and `<`. Those
-//! bytes are what stops a card body round-tripping through the text encoder, and
-//! inventing them would put a document on disk that the software renders as garbage.
-//! Preserving the stored bytes is the only lossless option, and it is what stops a
-//! save from eating a user's work.
+//! Why a page is never authored *with* rows: the card body is a **binary**
+//! structure — a widget tree in `sp:auth` and value payloads in `sp:entr`/`sp:exct`
+//! — and neither has been decoded. Measured on `session1.tns`: the early rows hold
+//! plain text (`8^(1/3)`) and later ones hold bytes such as `mRow\xfa2\xca…`, with a
+//! literal `<` inside them, so they are not `TIXC` text and a text encoder cannot
+//! write them (`docs/spec/tns-format.md`, *the card body is binary*). Inventing them
+//! would put a document on disk that the software renders as garbage. Preserving the
+//! stored bytes is the only lossless option, and it is what stops a save from eating
+//! a user's work.
 
 use crate::tixc::BANNER;
 

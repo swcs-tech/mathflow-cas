@@ -241,20 +241,32 @@ The rules that matter, both directions: a self-closing tag takes no id, and past
 255 open tags a closing tag is written in full rather than escaped — Luna's writer
 has the same `index < 256` test for the same reason.
 
-`Problem1.xml` does **not** round-trip yet: 6489 stored → 7713 expanded, and
-compressing the text back gives 6479. The tag names are not the reason — every
-ordinary name resolves and is escaped identically, and the residual diff is
-entirely in the card's `sp:auth` blob. The cause is the device's own name
-delimiter: `FUN_1808e1e20` ends a tag name only at space, `/` or `>`, so a literal
-`<` following an escaped opening tag inside card content is read as starting a const
-tag, and the bytes after it are registered as a name the device never registered.
-Measured: `sp:erow=9, sp:entr=10, …, sp:ctxt=16` match the decode exactly, and a
-blind stack sweep cannot (56 mismatches, 94 tags left open — both recorded below).
+`Problem1.xml` does **not** round-trip: 6489 stored → 7713 expanded, and compressing
+the text back gives 6479. **Measured 2026-12-05: the reason is not the name delimiter
+— the card body is binary, and a text model of it invents names.** Three pieces of
+evidence, all from `session1.tns`:
+
+- A text writer escapes `<` in text content. The card's `sp:entr` content contains a
+  **literal `0x3C`** (`mRow` + `fa 32 ca 7a 71 c2 a8 a7 3c 4a …`), so that content is
+  not text and no text encoder produced it.
+- Reading the same bytes as text registers **19 garbage names** after the real 17
+  (`J\x8a\x8c\x1aO\x0e…`), and the `sp:auth` blob then uses escape ids up to `0x25`
+  that no scan of the file ever registers. A real encoder would never emit either.
+- The blob's own bytes mix printable fragments (`&lt;`, `=&quot;1&quot;`,
+  `Index=&quot;0&quot;`) with non-ASCII ones, which is what a *binary* tree with inline
+  attribute strings looks like, not escaped XML.
+
+So `sp:auth`, `sp:entr`, `sp:exct`, `sp:disp` and `sp:full` carry **opaque bytes**. A
+prototype that copies those payloads verbatim up to their closing escape leaves a
+clean 19-name table (a payload's `<` no longer registers anything), but the payload
+boundary itself is not yet reliable: two names still leak, so the rule "a payload never
+contains its own closing escape" is not proved.
 
 **What this means for the writer:** reading any document is safe. *Authoring* a card
-body is not yet, because the encoder's name table can gain entries the device's does
-not. `Document.xml` — the only entry a Calculator document needs — round-trips byte
-for byte, so the app-document feature needs no further format work.
+body needs the **binary card format** — the widget tree in `sp:auth` and the values in
+`sp:entr`/`sp:exct` — which is a different job from `TIXC` and is not solved.
+`Document.xml` — the only entry a Calculator document needs — round-trips byte for
+byte, so the app-document feature needs no further format work.
 
 ## Writing a file
 
@@ -321,12 +333,18 @@ anything reconstructable from the stored form (1174 against 1140 for `Document.x
 
 ### Still open
 
-**Authoring a card body.** 6489 stored → 7713 expanded → 6479 compressed. The tag
-dictionary matches the device exactly (see *The `TIXC` text expansion* above); what
-differs is that a literal `<` in card content can be misread as starting a tag,
-because the device ends a name only at space, `/` or `>`. Reading is unaffected, and
-`Document.xml` round-trips byte for byte, so this blocks authoring a from-scratch
-card — not opening a document, and not an app document.
+**Authoring a card body.** The card is a binary structure — a widget tree in
+`sp:auth` and value payloads in `sp:entr`/`sp:exct` — and neither has been decoded.
+Measured 2026-12-05: the payloads are opaque bytes, not `TIXC` text (see *The encoder —
+the other direction*), so a text-level encoder cannot write them and a text-level
+expander must not read them. The next experiments, in order: (1) make the expander
+treat the five payload-carrying elements as opaque and prove the boundary rule by
+round-tripping `Problem1.xml`; (2) decode the payload framing from a differential
+save — one document, one row changed, the rest byte-identical; (3) decode the widget
+tree from the reader's card parser in `phoenix.dll`. Reading and re-writing a document
+is unaffected (the page is kept as its stored bytes), and `Document.xml` round-trips
+byte for byte, so this blocks authoring a from-scratch card — not opening a document,
+and not an app document.
 
 ## What the crate does and does not do
 

@@ -698,12 +698,38 @@ Still open, in the order they will bite:
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
 | **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
-| `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | the tag dictionary is solved; the residue is the device's name delimiter — it ends a name only at space, `/` or `>`, so a literal `<` in card content can start a tag whose bytes register as a name the device never registered. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
+| `Problem1.xml`'s card body expands cleanly but does not compress back (6489 → 7713 → 6479) | **re-measured 2026-12-05: the card is binary, not `TIXC` text** — its `sp:entr` content holds a literal `0x3C`, and reading it as text invents 19 names the device never wrote, with `sp:auth` using escape ids up to `0x25` that nothing in the file registers. So this is not a name-delimiter puzzle at all: it is TI's binary card format (widget tree + value payloads), undecoded. `Document.xml` round-trips byte for byte and a Calculator document needs only `Document.xml`, so this blocks authored card bodies, not P5's reader |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | The exact radian trig table, and the *unexpanded* surd form the device prints | both measured 2026-12-05: `arcsin(1)` in Radian is `π/2` and `sin(π/12)` is `(√3−1)·√2/4`, where we answer `1.57079632679` and `sin(π / 12)`. So the table is not degrees-only, and the printed form is a product of surds rather than an expanded sum |
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-05 — the card body is binary: a correction, measured.** The authoring gap
+  was recorded twice as "the `TIXC` name table gets out of step because a literal `<` in
+  card content starts a tag". It is not. The card body is **binary**, and a text model
+  of it is simply the wrong model.
+  - **Three measurements, all from `session1.tns`.** A text writer escapes `<` in
+    content, yet `sp:entr` holds a literal `0x3C` (`mRow` + `fa 32 ca 7a 71 c2 a8 a7 3c 4a
+    …`) — so that content is not text. Scanning the bytes as text registers 19 garbage
+    names (`J\x8a\x8c\x1aO\x0e…`) after the real 17, and the `sp:auth` blob then uses
+    escape ids up to `0x25` that no scan ever registers; a device would never emit
+    either. And the blob mixes printable fragments (`&lt;`, `=&quot;1&quot;`,
+    `Index=&quot;0&quot;`) with non-ASCII bytes, which is a binary tree with inline
+    attribute strings, not escaped XML.
+  - **What that closes and what it opens.** It closes the "name delimiter" theory, the
+    stack sweep and the round-trip hunt: `Problem1.xml` cannot round-trip through a text
+    encoder because it is not text. It opens the real job — decode the widget tree in
+    `sp:auth` and the value payloads in `sp:entr`/`sp:exct` — and names the three
+    experiments that get there: an opaque-payload expander proved by a byte-exact
+    `Problem1.xml` round trip, a differential save that changes one row, and the card
+    parser in `phoenix.dll`.
+  - **No code changed, deliberately.** A prototype that copies the five payload-carrying
+    elements verbatim leaves a clean 19-name table, but two names still leak, so the
+    payload boundary rule ("a payload never contains its own closing escape") is not
+    proved yet — and baking an unproved rule into the crate would trade a documented gap
+    for a silent one. `page.rs`'s comment now states the measured reason instead of the
+    old theory.
 
 - **2026-12-05 — page layouts and the app switcher: the page can be split, and `home`
   lists the device's apps.** Two screens the shell had never drawn, both of them layout

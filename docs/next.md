@@ -20,7 +20,7 @@ Nothing is in flight.
 
 | # | Item | Size | What "done" means |
 | --- | --- | --- | --- |
-| 1 | **Authoring entry rows** | **large** | The last unbuilt part of a document, and the only reverse-engineering job left. Blocked on two things at once: TI's binary expression encoding inside `<sp:entr>`, and the `sp:auth` widget/row table (`Index`, `ID`, `RefCnt`, `fn0`) that addresses the rows. Measured twice: a row authored as plain text opens as an empty page, with and without the `<sp:ctxt …/>` tail. See `docs/spec/tns-format.md`. |
+| 1 | **Authoring entry rows** | **large** | The last unbuilt part of a document, and the only reverse-engineering job left. **Re-scoped 2026-12-05:** the block is not the `TIXC` name table — the card body is *binary*, so a row is a widget tree in `sp:auth` plus value payloads in `sp:entr`/`sp:exct`, and neither is decoded (`docs/spec/tns-format.md`). Three steps, in order: make the expander treat the five payload-carrying elements as opaque and prove the payload boundary with a byte-exact `Problem1.xml` round trip; decode the payload framing from a differential save (one row changed, the rest identical); decode the widget tree from the card parser in `phoenix.dll`. Done means a document we author with one row opens in the software and shows that row. |
 
 ## Close behind, when a capture session runs
 
