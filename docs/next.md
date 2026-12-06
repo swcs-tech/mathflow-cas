@@ -3,14 +3,18 @@
 The working list. Rewritten whenever an item closes; `PLAN.md` keeps the measurements
 and the decisions, this file keeps the queue.
 
-State, 2026-12-05: **every v1 app runs**, the app owns a `.tns` document, the golden
-corpus is **320 cases**, and 345 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
+State, 2026-12-06: **every v1 app runs**, the app owns a `.tns` document, the golden
+corpus is **320 cases**, and 366 tests pass. P0–P3, P5 and P6 are done; P4 and P7 are
 deferred past v1 by decision. The entry line now draws the device's maths — boxes,
 stacked shapes, a drawn radical, a caret that can stand inside any shape — and the page
 around it carries the device's own furniture: the `1.1` tab, `*name`, `RAD` + battery
 bar, and its row metrics, all measured off the trial. A page splits into 1–4 panes, and
-`home` opens the device's app picker. See the 2026-12-05 entries in
-`PLAN.md`.
+`home` opens the device's app picker. A saved document carries every row it computed,
+whatever the answer prints, and opening one shows the history it was saved with — a
+row typed after an open is saved too, while an untouched page keeps its own bytes. A
+page is saved at the pane count the app shows, from the device's own layout table, and a
+Graphs pane is saved with the window and **both** functions it was showing. See the 2026-12-05
+and 2026-12-06 entries in `PLAN.md`.
 
 ## Now
 
@@ -18,16 +22,19 @@ Nothing is in flight.
 
 ## Next, in order
 
-| # | Item | Size | What "done" means |
-| --- | --- | --- | --- |
-| 1 | **A row whose value is binary** | medium | Text rows are done: a document we author with rows opens in the software and shows them (`device-authored-row.png`). What a row cannot carry yet is a value the device keeps **binary** — a surd, a boolean, a matrix, an approximate float — because that payload framing is undecoded. Attack it with a differential save: one document, one row changed, the rest byte-identical. Also written and unconfirmed: a surd as `&#8730;2`, ASCII bytes with the glyph from the XML parser. |
-| 2 | **The card's widget tree** | large | `sp:auth` is binary and copied verbatim from the measured sample (`card-skeleton.bin`). Decoding it would let a page be built without the sample: several panes, more than one app, a page whose rows the device reflows itself. Not needed for authoring rows. |
+Nothing is queued. What is left in P5 is two small gaps, neither of which blocks a
+document: a **third** plotted curve (the device's colour and caption slot are measured
+for two) and a caption placed from its curve rather than from a measured slot.
 
 ## Close behind, when a capture session runs
 
 The oracle sheet is filled through row 40; what remains there is the `▶` conversion
-glyph (row 15), which only the device's menu can insert. Two measured divergences are
-recorded and not fixed, because fixing either is a design decision:
+glyph (row 15), which only the device's menu can insert. One measured divergence is
+recorded and not fixed: our three-pane layout is one row, and the device has no
+three-across arrangement, so a three-pane document is saved as its one-above-two-below
+layout — same panes, different shape.
+Two more divergences are recorded and not fixed, because fixing either is a design
+decision:
 
 - the printed *form* of a surd product — the device writes `(√3−1)·√2/4`, our normal
   form expands it to `(√6 - √2) / 4`;

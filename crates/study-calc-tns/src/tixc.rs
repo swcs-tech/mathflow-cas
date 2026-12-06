@@ -19,10 +19,11 @@
 //!
 //! - A tag *name* is escaped, never an attribute name. `0x0F` never appears as a
 //!   tag abbreviation, and `<sp:ctxt ang="1" cplx="1"/>` is written literally.
-//! - An element whose content is **binary** — `sp:auth`, `sp:entr`, `sp:exct`,
-//!   `sp:disp`, `sp:full` — has its bytes copied verbatim in both directions. A
-//!   payload holds a literal `0x3C`, so reading it as text registers names the device
-//!   never wrote; with the rule, `Problem1.xml` round-trips byte for byte as well
+//! - An element whose content is **not XML** — `sp:auth`, `sp:entr`, `sp:exct`,
+//!   `sp:disp`, `sp:full` — has its bytes copied verbatim in both directions. Those
+//!   payloads are the card's text-token layer ([`crate::text`]); a payload holds a
+//!   literal `0x3C`, so reading it as XML registers names the device never wrote.
+//!   With the rule, `Problem1.xml` round-trips byte for byte as well
 //!   (`docs/spec/tns-format.md`).
 //!
 //! Derived from `FUN_1808e1e20` / `FUN_1808e2470` / `FUN_1808e2560` in
@@ -39,24 +40,20 @@ const OPEN: u8 = 0x0C;
 /// document ends the tag with `>` inside the same two bytes).
 const CLOSE: u8 = 0x0E;
 
-/// The elements whose content is **binary**, not text: the card's widget tree and
-/// the value payloads that sit beside the entry.
+/// The elements whose content is **not XML**: the card's widget tree and the value
+/// payloads that sit beside the entry. The payloads are text in the card's own
+/// token layer ([`crate::text`]), and are copied verbatim here because reading token
+/// bytes as XML registers names the device never wrote: `sp:entr` holds a literal
+/// `0x3C`, and `0x0C`/`0x0E` appear as token bytes, not as escapes.
 ///
-/// Measured 2026-12-05: `sp:entr` holds a literal `0x3C` — a text writer would have
-/// escaped it — and reading those bytes as text registers names the device never
-/// wrote. So inside these five elements the bytes are copied verbatim: no escape is
-/// interpreted and no name is registered.
-const OPAQUE: &[&[u8]] = &[
-    b"sp:auth",
-    b"sp:entr",
-    b"sp:exct",
-    b"sp:disp",
-    b"sp:full",
-];
+/// shortcut: a payload's end is the next `0x0E <id>`, found by scanning, rather than
+/// by tracking the token decoder's state. A payload whose continuation bytes happen
+/// to spell that pair would end early. Upgrade if a real payload ever does.
+const OPAQUE: &[&[u8]] = &[b"sp:auth", b"sp:entr", b"sp:exct", b"sp:disp", b"sp:full"];
 
-/// Whether an element's content is opaque binary rather than text.
+/// Whether an element's content is copied verbatim rather than read as XML.
 fn is_opaque(name: &[u8]) -> bool {
-    OPAQUE.iter().any(|opaque| *opaque == name)
+    OPAQUE.contains(&name)
 }
 
 /// What ended an entry, as far as the escape can say.

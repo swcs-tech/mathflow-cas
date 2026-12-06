@@ -75,9 +75,9 @@ pub fn build_payload(text: &[u8], random: Random<'_>) -> Option<Vec<u8>> {
 /// The body's bytes from **already-abbreviated** (`TIXC`) content.
 ///
 /// [`build_payload`] takes expanded text and runs [`compress`] on it. That is wrong
-/// for a problem page, whose entry bodies carry TI's binary expression encoding:
-/// compressing that text again corrupts it. A page read from a file is therefore
-/// written from the stored bytes it had, through this function.
+/// for a problem page: its payloads hold the card's text-token bytes, which the
+/// stored-layer text model would re-encode into different bytes. A page read from a
+/// file is therefore written from the stored bytes it had, through this function.
 #[must_use]
 pub fn build_payload_from_stored(stored: &[u8], random: Random<'_>) -> Option<Vec<u8>> {
     if random.len() < 25 {
@@ -133,9 +133,9 @@ pub struct Document {
 /// `uncompressed_size` are both zero opens in the Student Software and renders
 /// correctly, so a writer may put zero in both. Recording `crc32(stored)` is
 /// equally accepted. The fields are required rather than hardcoded because they
-/// are still meaningful to other tools, and because what TI records is a number we
-/// cannot reconstruct — it is computed over the *logical* document, whose binary
-/// tokens expand to text. See `docs/spec/tns-format.md`.
+/// are still meaningful to other tools, and because what TI records is the number a
+/// reader would only recompute by decoding the whole document (its text-token layer
+/// included). See `docs/spec/tns-format.md`.
 #[derive(Clone, Copy, Debug)]
 pub struct Recorded {
     /// The CRC the local header records.

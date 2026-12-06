@@ -392,46 +392,111 @@ impl Calc {
         self.pane = Pane::Scratchpad;
     }
 
-    /// Opens a document from disk and adopts its settings.
+    /// Opens a document from disk, adopting its settings and its history.
     ///
-    /// The history and the variables are **not** restored from it: a page's entry
-    /// bodies are TI's binary expression encoding, which this project does not
-    /// decode (see `study_calc_tns::page`), so the rows are preserved for the file's
-    /// sake rather than replayed on screen. Saying so here is cheaper than a user
-    /// discovering it.
+    /// The rows come back through `study_calc_tns::Page::read_rows`, which decodes the
+    /// page's own payloads — so a document opens showing what it computed, including a
+    /// row whose answer is a surd or an error. The **variables and the answer** are
+    /// not restored: nothing in the file is a live scope this app can evaluate from,
+    /// and pretending otherwise would make `x` mean two different things in two
+    /// documents.
+    ///
+    /// A page read from a file is still written back as its stored bytes, so a save
+    /// after an open keeps everything it had — including the rows the model cannot
+    /// see. What that costs is stated where it is decided (`save_document`).
     pub fn open_document(&mut self, path: &std::path::Path) -> Result<(), String> {
-        let document = OpenDocument::open_file(path)?;
+        let mut document = OpenDocument::open_file(path)?;
         self.settings = from_document(&document.session.settings);
+        let (rows, in_page) = document.session.page.read_rows();
+        document.rows_from_file = rows.len();
+        document.rows_unreadable = in_page - rows.len();
+        self.history = rows
+            .into_iter()
+            .map(|row| Row {
+                input: row.input,
+                output: row.output,
+                failed: row.failed,
+            })
+            .collect();
+        self.variables = Variables::new();
+        self.answer = None;
+        self.scroll = 0;
         self.document = document;
         self.pane = Pane::Scratchpad;
         Ok(())
     }
 
     /// Saves the document to `path`, taking the settings from the app.
+    ///
+    /// The status is cleared first, and on success it holds either nothing or the one
+    /// thing that did not go in — a caller can then announce the save without stepping
+    /// on a warning.
     pub fn save_document(&mut self, path: &std::path::Path, random: &[u8]) -> Result<(), String> {
+        self.status = None;
         self.document.session.settings = to_document(&self.settings);
         // A page we author carries the history, so the file opens in the software
         // showing what it computed. A page **opened from a file** keeps its own rows:
-        // those are its stored bytes, not something this app can decode, and writing
-        // ours over them would destroy the user's work.
-        if self.document.session.page.is_authored() {
-            // shortcut: a row whose answer holds a character the card's text cannot
-            // carry — a radical, `π`, a superscript — is left out rather than written.
-            // Measured 2026-12-05: UTF-8 in a row makes the software refuse the whole
-            // document ("an error was found in the format of this document"), and the
-            // device writes such values as binary payloads, which are not decoded yet.
-            // Upgrade when they are, or when a numeric character reference is measured
-            // to survive the device's parser.
+        // its stored bytes are the file's, and rewriting them from what this model
+        // shows would drop whatever it does not model (per-row contexts, the widget
+        // tree's format state).
+        //
+        // The exception is a history that no longer holds the rows the page was opened
+        // with: keeping the stored bytes then would silently drop the row the user just
+        // typed (or a row they removed), and losing their work is worse than losing the
+        // detail this model cannot reproduce.
+        //
+        // Unless a row of the page never read back in the first place. Then re-writing
+        // would silently drop *that* row, so the file's page is kept and the status
+        // strip says the new row did not go in. Neither loss is silent.
+        let changed_rows = self.history.len() != self.document.rows_from_file;
+        if self.document.session.page.is_authored()
+            || (changed_rows && self.document.rows_unreadable == 0)
+        {
+            // Every row goes in, whatever it prints: the crate writes a value in the
+            // card's own text-token layer, so a surd, `π`, a boolean or a matrix is
+            // carried rather than dropped (`study_calc_tns::text`).
             let rows = self
                 .history
                 .iter()
-                .filter(|row| row.input.is_ascii() && row.output.is_ascii())
                 .map(|row| study_calc_tns::EntryRow {
                     input: row.input.clone(),
                     output: row.output.clone(),
+                    failed: row.failed,
                 })
                 .collect();
-            self.document.session.page = study_calc_tns::Page::with_rows(rows);
+            // The page is what the app is showing: its panes' apps, the history, and
+            // the graph (window and plotted text) when a pane shows one.
+            let apps = self
+                .page
+                .apps()
+                .iter()
+                .map(|app| match app {
+                    PageApp::Calculator => study_calc_tns::PaneApp::Calculator,
+                    PageApp::Graphs => study_calc_tns::PaneApp::Graphs,
+                })
+                .collect();
+            let window = self.graph.window;
+            // `f1` then `f2`: the device gives each its own colour and caption, and the
+            // page writes the list in that order.
+            let curves = [
+                self.graph.curve_input.clone(),
+                self.graph.second_input.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let graph = study_calc_tns::GraphPane::new(
+                [window.x_min, window.x_max, window.y_min, window.y_max],
+                curves,
+            );
+            self.document.session.page = study_calc_tns::Page::with_page(apps, rows, graph);
+            self.document.rows_from_file = self.history.len();
+            self.document.rows_unreadable = 0;
+        } else if changed_rows {
+            self.status = Some(format!(
+                "saved without the new row: {} row(s) of this document could not be read",
+                self.document.rows_unreadable
+            ));
         }
         self.document.save(path, random)
     }
@@ -439,11 +504,6 @@ impl Calc {
     /// Asks for a document action, as the keyboard does.
     pub fn request(&mut self, command: DocumentCommand) {
         self.command = Some(command);
-    }
-
-    /// Forgets the last document message, after a save that worked.
-    pub fn clear_status(&mut self) {
-        self.status = None;
     }
 
     /// Records a document message the shell produced.
@@ -687,7 +747,11 @@ impl Calc {
             study_calc_value::Base::Octal => "Octal",
             study_calc_value::Base::Hex => "Hexadecimal",
         };
-        let layout = format!("{} pane{}", self.page.layout(), if self.page.layout() == 1 { "" } else { "s" });
+        let layout = format!(
+            "{} pane{}",
+            self.page.layout(),
+            if self.page.layout() == 1 { "" } else { "s" }
+        );
         vec![
             ("Angle", angle.to_string()),
             ("Calculation Mode", mode.to_string()),
@@ -848,7 +912,11 @@ impl Calc {
                             let random = self.random.clone();
                             match self.save_document(&path, &random) {
                                 Ok(()) => {
-                                    self.status = Some(format!("saved {}", path.display()));
+                                    // A warning from the save stays; only a clean save
+                                    // gets the "saved" line.
+                                    if self.status.is_none() {
+                                        self.status = Some(format!("saved {}", path.display()));
+                                    }
                                 }
                                 Err(error) => self.status = Some(error),
                             }
@@ -1453,8 +1521,8 @@ mod tests {
         calc.press(Key::Enter);
         calc.insert("22/7");
         calc.press(Key::Enter);
-        // A row whose answer is `√2` cannot be written as text, so it is left out and
-        // the rest of the page still opens; the limit is a `shortcut:` in `calc.rs`.
+        // A row whose answer is `√2`: a glyph the card's text holds as a token, not as
+        // UTF-8 — measured 2026-12-05, so it is written rather than dropped.
         calc.insert("sqrt(2)");
         calc.press(Key::Enter);
         calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
@@ -1467,14 +1535,229 @@ mod tests {
         let session = study_calc_tns::Session::read(&bytes).expect("reads the document");
         let (text, expansion) = study_calc_tns::expand_tixc(&session.page.stored());
         assert!(expansion.is_clean(), "{expansion:?}");
-        let text = String::from_utf8_lossy(&text).to_string();
-        assert!(text.contains("<sp:entr>1+2</sp:entr>"), "{text}");
-        assert!(text.contains("<sp:disp>3</sp:disp>"), "{text}");
-        assert!(text.contains("<sp:entr>22/7</sp:entr>"), "{text}");
-        assert!(
-            !text.contains("sqrt(2)"),
-            "a non-ASCII answer is left out, not written"
+        let shown = String::from_utf8_lossy(&text).to_string();
+        assert!(shown.contains("<sp:entr>1+2</sp:entr>"), "{shown}");
+        assert!(shown.contains("<sp:disp>3</sp:disp>"), "{shown}");
+        assert!(shown.contains("<sp:entr>22/7</sp:entr>"), "{shown}");
+        // The surd row is present, and its value decodes to the glyph the device shows.
+        // The payload is bytes, not text, so it is cut out of the raw form.
+        let find = |haystack: &[u8], needle: &[u8]| {
+            haystack
+                .windows(needle.len())
+                .position(|window| window == needle)
+                .expect("the row is written")
+        };
+        let row = find(&text, b"<sp:entr>sqrt(2)</sp:entr>");
+        let open = row + find(&text[row..], b"<sp:disp>") + b"<sp:disp>".len();
+        let close = open + find(&text[open..], b"</sp:disp>");
+        assert_eq!(
+            study_calc_tns::decode_text(&text[open..close]).expect("decodes"),
+            "\u{221A}2".as_bytes()
         );
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A split page is written as a split page: the `card` layout and one widget per
+    /// pane, measured 2026-12-06 on all eight of the device's layouts.
+    #[test]
+    fn a_split_page_is_saved_as_one() {
+        let dir = std::env::temp_dir().join("study-calc-calc-panes");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("panes.tns");
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.show(Pane::Graphs);
+        for key in [Key::Letter('x'), Key::Power, Key::Num2] {
+            calc.press(key);
+        }
+        calc.press(Key::Enter);
+        assert_eq!(calc.graph().curve_input.as_deref(), Some("x^2"));
+        calc.show(Pane::Scratchpad);
+        calc.set_layout(2);
+        calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
+            .expect("saves");
+
+        let bytes = std::fs::read(&path).expect("reads");
+        let session = study_calc_tns::Session::read(&bytes).expect("reads the document");
+        let (text, expansion) = study_calc_tns::expand_tixc(&session.page.stored());
+        assert!(expansion.is_clean(), "{expansion:?}");
+        let text = String::from_utf8_lossy(&text).to_string();
+        assert!(text.contains("<card clay=\"1\""), "{text}");
+        assert_eq!(text.matches("<wdgt ").count(), 2, "{text}");
+        assert_eq!(
+            text.matches("type=\"TI.GeoGrapher\"").count(),
+            1,
+            "the second pane is the graph"
+        );
+        // The graph carries what the app was showing: the function and the window.
+        assert!(text.contains("<gg:expr>x^2</gg:expr>"), "{text}");
+        assert!(text.contains("<gg:pref>f1(x)</gg:pref>"));
+        assert!(text.contains("<gg:umax>10</gg:umax>"));
+        assert_eq!(session.page.read_rows().0.len(), 1, "the row survived");
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Both plotted functions reach the file: `tab` moves the line to `f2`, and the page
+    /// carries a trio of objects per curve with the device's own ids and colours.
+    #[test]
+    fn a_two_curve_graph_is_saved_with_both() {
+        let dir = std::env::temp_dir().join("study-calc-calc-two-curves");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("curves.tns");
+
+        let mut calc = Calc::with_cas(None);
+        // Split first, so the page keeps a Calculator pane beside the plot and the
+        // history has somewhere to go.
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.set_layout(2);
+        calc.show(Pane::Graphs);
+        calc.insert("x^2");
+        calc.press(Key::Enter);
+        calc.press(Key::Tab);
+        calc.insert("sin(x)");
+        calc.press(Key::Enter);
+        assert_eq!(calc.graph().curve_input.as_deref(), Some("x^2"));
+        assert_eq!(calc.graph().second_input.as_deref(), Some("sin(x)"));
+        calc.show(Pane::Scratchpad);
+        calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
+            .expect("saves");
+
+        let bytes = std::fs::read(&path).expect("reads");
+        let session = study_calc_tns::Session::read(&bytes).expect("reads the document");
+        let (text, _) = study_calc_tns::expand_tixc(&session.page.stored());
+        let text = String::from_utf8_lossy(&text).to_string();
+        assert_eq!(text.matches("<wdgt ").count(), 2, "Calculator and Graphs");
+        assert_eq!(text.matches("<gg:expression>").count(), 2, "two curves");
+        assert!(text.contains("<sp:erow>"), "the row is in the Calculator pane");
+        assert!(text.contains("<gg:lbl>f1</gg:lbl>"));
+        assert!(text.contains("<gg:lbl>f2</gg:lbl>"));
+        assert!(text.contains("<gg:expr>sin(x)</gg:expr>"));
+        assert!(text.contains("<gg:pref>f2(x)</gg:pref>"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A page holding a row this model cannot read is not rewritten: that row would be
+    /// lost. The save keeps the file's page and says the new row did not go in.
+    #[test]
+    fn a_page_with_an_unreadable_row_is_kept_and_says_so() {
+        let dir = std::env::temp_dir().join("study-calc-calc-unreadable");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("unreadable.tns");
+        let random = (0u8..50).collect::<Vec<u8>>();
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.save_document(&path, &random).expect("saves");
+        let kept = study_calc_tns::Session::read(&std::fs::read(&path).expect("reads"))
+            .expect("reads")
+            .page
+            .stored();
+
+        // Open it as if one of its rows had not read back, then type a row.
+        let mut other = Calc::with_cas(None);
+        other.open_document(&path).expect("opens");
+        other.document.rows_from_file = 0;
+        other.document.rows_unreadable = 1;
+        other.history[0].input = "1+2".to_string();
+        other.insert("2+2");
+        other.press(Key::Enter);
+        other.save_document(&path, &random).expect("saves");
+
+        let after =
+            study_calc_tns::Session::read(&std::fs::read(&path).expect("reads")).expect("reads");
+        assert_eq!(after.page.stored(), kept, "the page is the file's own");
+        let status = other.status().unwrap_or_default().to_string();
+        assert!(status.contains("could not be read"), "{status}");
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// A save after an open keeps the page exactly as it was — until a row is added,
+    /// which is the one case where keeping it would drop the user's work.
+    #[test]
+    fn a_row_typed_after_opening_is_saved() {
+        let dir = std::env::temp_dir().join("study-calc-calc-open-append");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("append.tns");
+        let random = (0u8..50).collect::<Vec<u8>>();
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.save_document(&path, &random).expect("saves");
+        let before = std::fs::read(&path).expect("reads");
+        let before_page = study_calc_tns::Session::read(&before)
+            .expect("reads")
+            .page
+            .stored();
+
+        // Open and save with nothing typed: the page is the file's, byte for byte.
+        let mut other = Calc::with_cas(None);
+        other.open_document(&path).expect("opens");
+        other.save_document(&path, &random).expect("saves");
+        let kept = std::fs::read(&path).expect("reads");
+        assert_eq!(
+            study_calc_tns::Session::read(&kept)
+                .expect("reads")
+                .page
+                .stored(),
+            before_page,
+            "an untouched page must be written back as it was"
+        );
+
+        // Now type a row: it has to survive the save.
+        other.insert("2+2");
+        other.press(Key::Enter);
+        other.save_document(&path, &random).expect("saves");
+        let grown = std::fs::read(&path).expect("reads");
+        let (rows, _) = study_calc_tns::Session::read(&grown)
+            .expect("reads")
+            .page
+            .read_rows();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].output, "3");
+        assert_eq!(rows[1].input, "2+2");
+        assert_eq!(rows[1].output, "4");
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Opening a document shows the history it was saved with — including a row whose
+    /// answer is a surd and one that failed, which the `failed` flag is recovered for.
+    #[test]
+    fn an_opened_document_shows_the_history_it_was_saved_with() {
+        let dir = std::env::temp_dir().join("study-calc-calc-open-history");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("history.tns");
+
+        let mut calc = Calc::with_cas(None);
+        calc.insert("1+2");
+        calc.press(Key::Enter);
+        calc.insert("sqrt(2)");
+        calc.press(Key::Enter);
+        calc.insert("1/0");
+        calc.press(Key::Enter);
+        calc.save_document(&path, &(0u8..50).collect::<Vec<u8>>())
+            .expect("saves");
+        let saved = calc.history().to_vec();
+        assert!(saved.last().expect("a row").is_error(), "1/0 must fail");
+
+        let mut other = Calc::with_cas(None);
+        other.open_document(&path).expect("opens");
+        let opened = other.history();
+        assert_eq!(opened.len(), saved.len(), "{opened:?}");
+        for (before, after) in saved.iter().zip(opened) {
+            assert_eq!(after.input, before.input);
+            assert_eq!(after.output, before.output);
+            assert_eq!(
+                after.failed, before.failed,
+                "{} lost its error flag",
+                before.input
+            );
+        }
+        assert_eq!(opened[1].output, "\u{221A}2", "the surd came back");
         std::fs::remove_file(&path).ok();
     }
 
@@ -1684,10 +1967,7 @@ mod tests {
         assert_eq!(calc.page().layout(), 1);
         // A split page starts from the pair, so `Layout 2` is Calculator + Graphs.
         calc.set_layout(2);
-        assert_eq!(
-            calc.page().apps(),
-            [PageApp::Calculator, PageApp::Graphs]
-        );
+        assert_eq!(calc.page().apps(), [PageApp::Calculator, PageApp::Graphs]);
         assert_eq!(
             calc.setting_rows()[4],
             ("Page Layout", "2 panes".to_string())

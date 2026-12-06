@@ -35,9 +35,11 @@
 
 pub mod doc;
 pub mod document;
+pub mod graph;
 pub mod page;
 pub mod payload;
 pub mod session;
+pub mod text;
 pub mod tixc;
 pub mod write;
 
@@ -45,12 +47,14 @@ pub use doc::{DocumentSettings, DocumentXml};
 pub use document::{
     build_payload, build_payload_from_stored, deflate, inflate, write_document, Document, Recorded,
 };
-pub use page::{EntryRow, Page};
+pub use graph::GraphPane;
+pub use page::{AuthoredPage, EntryRow, Page, PaneApp};
 pub use payload::{
     body_keys, decrypt_body, decrypt_header, encrypt_body, encrypt_header, encrypt_payload,
     KeyHeader, HEADER_LENGTH, IDENTIFIER, MASTER_KEYS,
 };
 pub use session::{Session, SessionError};
+pub use text::{decode as decode_text, encode as encode_text, TextError};
 pub use tixc::{compress as tixc_compress, expand as expand_tixc, Expansion, BANNER};
 pub use write::{expected_length, write, WriteEntry};
 

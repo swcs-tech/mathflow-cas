@@ -10,10 +10,9 @@
 //! Session::write(random) -> Document.xml from settings + Problem1.xml from the page
 //! ```
 //!
-//! What it does **not** do, and says so rather than pretending: author entries. A
-//! row's body is TI's binary expression encoding — see [`crate::page`] — so a
-//! document written by this module has the page's wrapper and whatever entries the
-//! page was read with.
+//! A page's rows are readable back through [`crate::page::Page::read_rows`], which
+//! decodes the card's text-token layer ([`crate::text`]); the page itself is still
+//! kept as its **stored bytes**, so a save after an open keeps everything it had.
 
 use crate::doc::{DocumentSettings, DocumentXml};
 use crate::document::{build_payload, build_payload_from_stored, inflate, Recorded};
@@ -48,7 +47,9 @@ impl std::fmt::Display for SessionError {
 impl std::error::Error for SessionError {}
 
 /// What a `.tns` holds, as far as this crate models it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `PartialEq` only: an authored page carries a graph window, and `f64` is not `Eq`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     /// The document's settings, which the app's settings pane edits.
     pub settings: DocumentSettings,
@@ -99,8 +100,8 @@ impl Session {
                 }
                 name if name.starts_with("Problem") => {
                     // The *first* problem is the page; the stored form, not the
-                    // expanded text, because re-encoding text is what corrupts the
-                    // binary entry bodies.
+                    // expanded text, because re-encoding text is not the device's own
+                    // encoding of the card's token bytes.
                     page.get_or_insert_with(|| Page::preserved(stored));
                 }
                 _ => {}
@@ -135,8 +136,8 @@ impl Session {
             &random[..25],
         )
         .ok_or(SessionError::NotWritten)?;
-        // The page goes in as **stored** bytes: re-encoding its text is what
-        // corrupts the binary entry bodies it carries.
+        // The page goes in as **stored** bytes: re-encoding its text is not the
+        // device's own encoding of the token bytes it carries.
         let page = build_payload_from_stored(&self.page.stored(), &random[25..50])
             .ok_or(SessionError::NotWritten)?;
         let entries = [

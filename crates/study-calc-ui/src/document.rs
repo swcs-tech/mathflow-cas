@@ -103,6 +103,19 @@ pub struct OpenDocument {
     pub session: Session,
     /// Whether it has unsaved changes.
     pub changed: bool,
+    /// How many of the page's rows were read back when it was opened.
+    ///
+    /// `0` for a new document. A page we authored is rewritten from the history on
+    /// every save; a page **read from a file** is kept as its stored bytes — unless the
+    /// history no longer holds the rows it was opened with, which is the one case where
+    /// keeping those bytes would drop the user's work.
+    pub rows_from_file: usize,
+    /// How many of the page's rows could **not** be read back.
+    ///
+    /// Non-zero means the page holds rows this model cannot see, so re-writing it from
+    /// the history would drop them. The save then keeps the file's page and says what
+    /// did not go in, rather than losing either the old rows or the new one silently.
+    pub rows_unreadable: usize,
 }
 
 impl OpenDocument {
@@ -115,15 +128,21 @@ impl OpenDocument {
             path: None,
             session,
             changed: false,
+            rows_from_file: 0,
+            rows_unreadable: 0,
         }
     }
 
     /// A document read from `bytes`, at `path`.
     pub fn open(bytes: &[u8], path: Option<PathBuf>) -> Result<Self, study_calc_tns::SessionError> {
+        let session = Session::read(bytes)?;
+        let (rows, in_page) = session.page.read_rows();
         Ok(OpenDocument {
             path,
-            session: Session::read(bytes)?,
+            session,
             changed: false,
+            rows_from_file: rows.len(),
+            rows_unreadable: in_page - rows.len(),
         })
     }
 

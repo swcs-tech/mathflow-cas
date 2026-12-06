@@ -30,8 +30,13 @@ pub enum Analysis {
 pub struct Graph {
     /// The plotted expression, once the user has entered one.
     pub curve: Option<Expr>,
+    /// That expression **as typed**, which is what a document stores: a `.tns` holds
+    /// the text the device parses, not a tree.
+    pub curve_input: Option<String>,
     /// The second plotted expression, which `Intersect` needs.
     pub second: Option<Expr>,
+    /// That expression as typed, for the document — the same reason as `curve_input`.
+    pub second_input: Option<String>,
     /// Which of the two the entry line writes: `0` is `f1`, `1` is `f2`.
     pub editing: usize,
     /// Which crossing `Intersect` is showing, once it has found more than one.
@@ -54,7 +59,9 @@ impl Default for Graph {
     fn default() -> Self {
         Graph {
             curve: None,
+            curve_input: None,
             second: None,
+            second_input: None,
             editing: 0,
             crossing: None,
             trace: None,
@@ -85,6 +92,7 @@ impl Graph {
         match parse(trimmed) {
             Ok(expression) => {
                 self.curve = Some(expression);
+                self.curve_input = Some(trimmed.to_string());
                 self.error = None;
                 Ok(())
             }
@@ -126,6 +134,7 @@ impl Graph {
         match parse(input) {
             Ok(expression) => {
                 self.second = Some(expression);
+                self.second_input = Some(input.trim().to_string());
                 // A different second curve has different crossings: keep nothing that
                 // was said about the old one.
                 self.crossing = None;

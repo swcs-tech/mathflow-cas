@@ -2,10 +2,9 @@
 //!
 //! `Document.xml` is plain XML once expanded, and it is *the only entry a
 //! Calculator document needs to open* — which is why this module exists and a
-//! `ProblemN.xml` author does not. A problem sheet's entry bodies carry TI's binary
-//! expression encoding inside `<sp:entr>`, which is a different format from `TIXC`
-//! and is not modelled here; such an entry is carried as opaque bytes by
-//! [`crate::page`] instead.
+//! `ProblemN.xml` author does not. A problem sheet's page — its widget tree and its
+//! rows — is [`crate::page`]'s; a row's value is the card's text-token layer,
+//! [`crate::text`].
 //!
 //! Everything here is measured against `fixtures/oracle/tns/session1.tns`: the
 //! element order, the setting names and the values are the software's own, taken

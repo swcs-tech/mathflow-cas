@@ -357,7 +357,8 @@ fn run_document_command(calc: Signal<Calc>, command: crate::calc::DocumentComman
                 saved = model.save_document_again(&random);
             });
             match saved {
-                Ok(true) => calc.update(|model| model.clear_status()),
+                // A save clears its own status and leaves a warning if it has one.
+                Ok(true) => {}
                 Ok(false) => run_document_command(calc, DocumentCommand::SaveAs),
                 Err(error) => calc.update(|model| model.set_status(error)),
             }
