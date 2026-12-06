@@ -352,39 +352,111 @@ it (stat plots, regression curves).
 live in `study-calc-eval`/`-value`, which is all Graphs needs from P4; building the
 rest is post-v1.
 
-### P5 — `.tns` documents — **done: our files open in the real software**
+### P5 — `.tns` documents — **done: read, write, author rows, author pages**
 
-- Reader: zip inflate + DES decrypt → `Document.xml` / `ProblemN.xml`.
-- Writer: reuse `luna-nspire` (MPL-1.1) for byte-identical output; own XML
-  serialiser for the Calculator and Graphs page payloads.
-- Round-trip tests against files saved by the real software.
+- Reader (`study-calc-tns`): container → key header → keystream → inflate → `TIXC`
+  → XML, in every layer the software itself uses.
+- Writer: the same pipeline backwards, with our own container, crypto, `TIXC` encoder
+  and text-token encoder. No third-party code.
+- Authoring: a page of one to four panes — a Calculator with its rows (entry, answer,
+  error flag, and every kind of value a result can print) and a Graphs pane with its
+  window and both plotted functions.
+- Verified against files the software wrote, and every shape we write has been opened
+  in the software itself.
 
 Accept: open/save round-trip loses nothing; a file saved by us opens in the real
-CX II software; a file saved by the real software opens in ours.
+CX II software; a file saved by the real software opens in ours. **All three met** —
+see the log entries for 2026-12-04…06.
 
-#### State of knowledge — 2026-12-04 (read this before touching P5)
+#### State of knowledge — 2026-12-06 (read this before touching P5)
 
 Full detail and every measurement is in **`docs/spec/tns-format.md`**; this is the
 summary that decides what is work and what is still unknown.
 
-**Every layer is byte-verified against a file the software wrote**, with one
-exception — the ZIP `crc32` — which is stated at the end and is the only thing
-between here and a usable writer.
+**The format is solved.** Every layer is byte- or text-verified against a file the
+software wrote, and every shape we write has been opened in the software.
+
+```
+.tns container            ZIP-shaped, method 13, no EOCD, a TIPD trailer
+ ├ 40-byte key header     3DES-EDE-ECB under three fixed master keys
+ │                        → blocks=1024, a seed fresh per save, 21 bytes of key material
+ ├ XOR keystream          3DES-EDE(00000000 ‖ LE32(seed+i)) under that material
+ ├ raw deflate            no zlib wrapper
+ ├ TIXC0100 stream
+ │   ├ tag-name escapes   0x0C open / 0x0E close, ids in document order, not a stack
+ │   └ text tokens        two 4-bit tables + a UTF-8 escape   ← the "binary" that wasn't
+ └ decoded XML            Document.xml, ProblemN.xml → cards, panes, widgets, rows
+```
+
+**The text-token layer is the correction that unblocked everything.** What looked
+like binary value payloads is the card's compact text: two 32-symbol tables
+(`" etaionsrhAlcduFmfpgybwvkxqjz,.'"` and `"0123456789AN,.EFx; (){}[]^+-/*PB"`) packed
+two nibbles per byte, plus a lead-bits-stripped UTF-8 escape. `√2` is `80 22 1A 32`,
+`true` is `a2 8e 1a`, a matrix is `[[2,4][3,4]]`, an approximate float is `−3.` — all
+text. `src/text.rs` is that layer both ways.
+
+**A page, as measured on sixteen device saves.**
+
+- **The layout is the `card` element**, not the widget tree: `clay` names the
+  arrangement and `h1 h2 w1 w2` are the cell sizes in ten-thousandths. The eight
+  arrangements are `clay` 0–7 (one; two across; two down; one-above-two;
+  two-above-one; tall left; tall right; 2×2).
+- **Every pane is one `<wdgt>` sibling**, in cell order, and its app is its `type`:
+  `TI.Scratchpad` (Calculator — `sp:mFlags`, `sp:value`, the `sp:auth` tree, then the
+  rows) or `TI.GeoGrapher` (Graphs — a `gg:*` scene holding the window and the plotted
+  function), which we now write; an empty pane the device writes itself as
+  `TI.Placeholder`.
+- **`sp:auth` is the Calculator's own format record** — a two-entry font table and one
+  page element with a text leaf — and is identical at one, two, three and four panes.
+  It was called "the binary widget tree"; it is text, and it decides nothing about the
+  page's shape.
+- **A row** is `<sp:erow><sp:entr>…</sp:entr><sp:exct>…</sp:exct><sp:rslt>
+  <sp:warn2>{}</sp:warn2><sp:disp>…</sp:disp><sp:full>…</sp:full></sp:rslt>
+  <sp:ctxt …/></sp:erow>`. An **error row has no `sp:full`** — the device's own marker
+  (its eight error rows are exactly the eight without one), and ours.
+- **A Graphs pane is a serialised scene**: `axes_system` holds the window
+  (`umin/umax/vmin/vmax`), each `axis` samples 1.6× as far (`sm1`/`sm2`), the four
+  axis-end labels print the window's edges, and **each plotted curve is three objects**
+  (`expression`, `graph`, `label`) with ids `22 23 24` for `f1` and `25 26 27` for `f2`,
+  a colour and a caption placement of their own. The scene's other ~200 numbers are the
+  device's layout output and are copied rather than computed.
+- **The software renders rows as stored** and never re-evaluates on open (measured
+  with two rewrite probes), which is what makes authoring possible at all.
+
+**The container's numbers are the decoded document's.** `crc32` and
+`uncompressed_size` are the CRC32 and length of the fully text-decoded XML — 1174 /
+`0x42E67477` and 12339 / `0x390CE09C` for the sample's two entries, exactly what the
+local headers record. That closes the "unexplained CRC"; nothing is left over. The
+reader does not validate the field either way, so a writer may record zero (measured:
+such a file opens and renders).
+
+**What is built, and how it is verified.**
 
 | Layer | Module | Verified how |
 | --- | --- | --- |
-| Container: `*TIM`+`LP`+version, header chain, central directory, `TIPD` trailer | `write.rs` | rebuilt `session1.tns` from TI's own entries: **0 differing bytes of 2227** |
-| Key header: 40 bytes, 3DES-EDE-ECB under three master keys, seed + 21-byte key material | `payload.rs` | decrypts every sample; `encrypt_header` re-encrypts to the same bytes |
+| Container: `*TIM`+`LP`+version, header chain, central directory, `TIPD` | `write.rs` | rebuilt `session1.tns` from TI's own entries: **0 differing bytes of 2227** |
+| Key header: 40 bytes, 3DES-EDE-ECB under three master keys | `payload.rs` | decrypts every sample; `encrypt_header` re-encrypts to the same bytes |
 | Body keystream | `payload.rs` | **byte-identical to TI's own `FUN_180a867a0`** on both entries |
-| `TIXC` text: expand **and** compress | `tixc.rs` | `Document.xml` 687 → 1140 → **687**, byte for byte |
+| `TIXC` tag layer, expand and compress | `tixc.rs` | `Document.xml` 687 → 1140 → **687**; `Problem1.xml` 6489 → 11800 → **6489** |
+| Text tokens, decode and encode | `text.rs` | all 85 payloads of the sample decode to the text the device printed; decoded lengths and CRCs equal the headers'; `√2` → `80 22 1A 32` |
+| Page: layout, panes, widgets, rows | `page.rs` | `card` attributes equal the device's for all eight layouts; `read_rows` returns the sample's 48 rows, error flags included |
+| Graphs pane: window and curves | `graph.rs` | the written scene's window, sampling and labels follow `graph-window.tns`; the two curves' trios match `graph-two.tns`; a written page opens showing both |
 | Whole payload: text in, encrypted payload out | `document.rs` | header byte-identical; body inflates to the same content |
+
+Opened in the software, which is the only proof that counts:
+`writer-{crczero,ours}-opened.png` (our crypto, 2026-12-04),
+`device-authored-row.png`, `device-two-rows.png` (rows, 2026-12-05),
+`device-value-rows.png` (a surd, a boolean, a matrix, a float, 2026-12-06),
+`device-appended-rows.png` (a device page read back, plus a value row and an error row
+appended), `writer-{two,three,four}-panes-opened.png` (split pages), and
+`writer-graph-pane-opened.png` (a Calculator beside a Graphs pane plotting `x^2` in a
+window we chose) and `writer-two-curves-opened.png` (`f1` and `f2` both), all 2026-12-06.
 
 Three container facts that are not in any ZIP spec and cost real time to find:
 
 1. **A 22-byte `TIPD` trailer** ends the file, after the central directory. Not a
    ZIP EOCD (`PK\x05\x06`), not ZIP64: `TIPD`, a zero word, the entry count twice,
-   the directory's length, its offset, a zero word. Decodes correctly on all four
-   samples (`0x0829` = 2089 = exactly where the directory starts).
+   the directory's length, its offset, a zero word.
 2. **The first entry's recorded offset is 0, not 10** — the magic occupies the bytes
    where its signature belongs, so the device counts the header as starting there.
 3. **Central-directory field values**: internal attributes `1`, external attributes
@@ -403,42 +475,51 @@ Three payload facts worth not re-learning:
    it shifts every later id and the document expands to something that is not XML.
    The same rule, read backwards, is what makes the *encoder* work.
 
-**What is left — and the blocker is gone.**
+**What is still not modelled — the honest gaps.**
 
-**The ZIP `crc32` is not validated by the reader, and that is now measured, not
-assumed.** Three probe files were built, each byte-identical to `session1.tns`
-except for the CRC fields (16 bytes across two local headers and two central
-entries), and opened in the Student Software:
+1. **A third plotted curve, and computed captions.** A Graphs pane is written with its
+   window and **two** curves from the measured scene (`graph.rs`); a third would need its
+   own colour and caption slot, every caption is placed from the measured geometry rather
+   than from its curve, and the scene's other numbers are copied rather than computed.
+   `docs/spec/tns-format.md` says so where a reader will meet it.
+2. **`sp:auth`'s meaning.** Its text is known and reproduced from the sample; what its
+   `node`/`leaf`/`formatEntry` attributes *do* is not. Nothing needs it today: the page
+   shape comes from `card`, and the rows sit beside the tree.
+3. **The payload boundary.** The expander finds a payload's end by scanning for its
+   closing escape rather than by tracking the token decoder's state, so a payload whose
+   continuation bytes happened to spell that pair would end early. A `shortcut:` in
+   `tixc.rs` says so; no real payload does it.
+4. **The device's table-packed encoder.** `text::encode` writes literal ASCII and the
+   UTF-8 escapes, not the shorthand-table runs, so a page we write is text-identical to
+   the device's but not byte-identical. The device's decoder accepts both — proven at
+   1, 2, 3 and 4 panes.
+5. **Rows this model cannot read.** `Page::read_rows` reports both the rows it read and
+   how many the page holds. When they differ, the app keeps the file's page rather than
+   rewriting it (which would drop the unreadable row) and says so in the status strip.
 
-| Probe | Difference | Result |
-| --- | --- | --- |
-| `probe-control.tns` | none | opens (control) |
-| `probe-crc-zero.tns` | both CRCs `0` | **opens and renders** |
-| `probe-crc-of-stored.tns` | `crc32(stored payload)` | works too |
+**Display questions that are not P5's** (measured, unfixed, listed in `docs/next.md`):
+the printed form of a surd product, the device's float noise, and the device echoing an
+unknown function where we error.
 
-Then the real test: `cargo run --example make-document` rebuilds a document through
-**our own crypto** — fresh seed, fresh 21-byte key material, `crc32 = 0`,
-`uncompressed_size = 0`, our header, our container — and **the software opens it and
-renders every row identically**. Screenshots:
-`fixtures/oracle/screens/writer-{crczero,ours}-opened.png`.
+**Tooling.** Ghidra 11.0.3 at `D:/tools/ghidra_11.0.3_PUBLIC`; the analysed
+`phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored), decompiled to
+`.oracle/tns-{functions,payload,crypto,kdf}.c`. **The oracle is
+`.oracle/tns_oracle.py`**: it drives the DLL's own allocate → parse-header → decrypt
+through `ctypes`. Its real value was the **plaintext**, because with `C ⊕ P` in hand the
+keystream is a known value and every candidate is decided by one 8-byte comparison.
+Use it that way first.
 
-So the acceptance line *"a file saved by us opens in the real CX II software"* is
-**met**. What remains is smaller than what was already done:
-
-1. ~~**Authoring a card body.**~~ **Closed 2026-12-05, for text rows.** The card's
-   payload elements are opaque bytes, so `Problem1.xml` round-trips byte for byte
-   (6489 → 11800 → 6489), and a page we build from the measured skeleton plus our own
-   `<sp:erow>`s opens in the software and shows the rows. What is left is a row whose
-   *value* the device keeps binary (a surd, a boolean, a matrix, an approximate float),
-   and the page's binary widget tree, which is still copied rather than written. See
-   `docs/spec/tns-format.md` and the 2026-12-05 log entries.
-2. ~~**A document written from new content** has not been tried.~~ **Tried
-   2026-12-05**: `cargo run -p study-calc-tns --example author-row` writes a page from
-   new content (one row of ours) and the software opens it.
-3. **The binary-token question also explains the CRC**, which is why the
-   measured number never matched: TI computes it over the *logical* document, whose
-   binary tokens (`<swver> 0xF5 0xD4 0xD0 0xD2 0x59 0xA2 0xFF SE CAS Win`) expand to real text.
-   Not needed for writing, but it is what the field means.
+**The capture session is scripted**, and that is how every device measurement above was
+made: `.oracle/.nsp-{shoot,key,click,max}.ps1` for the window, `open-doc.ps1` for the
+file dialog, `capture-title.ps1` to photograph any dialog by title. Four lessons worth
+repeating: the software's own `Open` dialog remembers a folder, so type an **absolute
+path** into *File Name* rather than trusting *Look in*; `Ctrl+O` is ignored while a modal
+dialog is up, so check for one (`EnumWindows`, or a screenshot of the dialog that
+`.nsp-shoot` cannot see) before concluding the app is wedged; a document the software
+**refuses** leaves the previous document up with only an "Error" dialog to say so, so
+read that dialog rather than the title bar; and on the graph page the entry line
+**collapses** after `Enter` — `Tab` brings it back on `f2(x)=`, which is how a second
+curve is entered.
 
 #### `TNS2XML` — an independent reader, and what it settled
 
@@ -462,16 +543,6 @@ bypass a return-value check**, which is why its README says *"Please fix your pa
 function or the return-value-check"*. So the OS's reader does validate *something* —
 but a hook that compensates a 1024-block counter is about the keystream loop, not a
 CRC.
-
-**Tooling, already in place.** Ghidra 11.0.3 at `D:/tools/ghidra_11.0.3_PUBLIC`.
-The analysed `phoenix.dll` database is `.oracle/ghidra-proj` (502 MB, gitignored) —
-re-running the decompiler needs no download. Decompiled sources:
-`.oracle/tns-{functions,payload,crypto,kdf}.c`. **The oracle is
-`.oracle/tns_oracle.py`**: it drives the DLL's own allocate → parse-header → decrypt
-through `ctypes`. Its real value turned out to be the **plaintext**, because with
-`C ⊕ P` in hand the keystream is a known value and every candidate is decided by one
-8-byte comparison instead of a CRC-guessing search. Use it that way first.
-
 
 ### P6 — NSH desktop shell — **all three acceptance lines met; the app has no document yet**
 
@@ -699,13 +770,168 @@ Still open, in the order they will bite:
 | **financial** is in, and the 2026-12-05 session closed the rest of that row: `convert()` is **not** a function (it echoes; only `▶` converts), `irr` takes a list and answers a percent, and the TVM inversions match | signatures are in `catalog-status.md`; the numbers are in `display.md`. Still open from that family: `SinReg`'s output shape and the `T` transpose keystroke (rows 41–44 of the sheet) |
 | `SortD` needs a *list variable*, and complex `exp`/`ln` need the complex functions | `SortD` is **done** (`Variables`, both `SortD l` and `SortD(l)`); complex `exp`/`ln` still need arithmetic on `Complex`. (`countIf`/`sumIf` turned out **not** to need strings: the device filters by equality — measured, see `display.md`.) |
 | `SortD` is **done**; what a store still lacks is persistence across runs | the device keeps variables in the document, so P5's writer is where a session's `a`–`z` would be saved and restored |
-| **the ZIP `crc32` field is the one blocker for P5's writer** | one measurement, not a decode: drive the software's own reader over a file it saved and watch what it compares, or follow Luna and write no CRC at all. Everything else in the writer is byte-verified |
-| ~~`Problem1.xml`'s card body expands cleanly but does not compress back~~ | **closed 2026-12-05.** The card is binary, not `TIXC` text — its `sp:entr` holds a literal `0x3C`, and reading it as text invents names the device never wrote. Treating `sp:auth`, `sp:entr`, `sp:exct`, `sp:disp` and `sp:full` as opaque bytes makes the card round-trip byte for byte (6489 → 11800 → 6489), and a page we author with rows opens in the software. Left: the *values* it keeps binary (surds, booleans, matrices, approximate floats) and the widget tree, both undecoded |
+| ~~the ZIP `crc32` field is the one blocker for P5's writer~~ | **closed twice over.** The reader does not validate it (a file with `crc32 = 0` opens and renders), and what TI records is now known: the CRC32 and length of the fully *decoded* document — 1174 / `0x42E67477` and 12339 / `0x390CE09C` for the sample's two entries |
+| ~~`Problem1.xml`'s card body expands cleanly but does not compress back~~ | **closed 2026-12-05.** The card is text in a token layer, not `TIXC` markup — reading its token bytes as XML invents names the device never wrote, so those five elements are copied verbatim and the card round-trips byte for byte (6489 → 11800 → 6489). The values themselves decoded 2026-12-05 (`src/text.rs`): a surd, a boolean, a matrix and an approximate float are all text, and a row can carry them, confirmed on the device 2026-12-06. The page's shape was measured the same day: it is the `card` element plus one `<wdgt>` per pane, not the tree. Left: the Graphs app's `gg` state, so panes after the first are written empty |
 | exact `eigVl`/`eigVc` beyond a 2×2 with whole-number entries | a general surd type for larger matrices. **Q1 is now fully decided** — both sub-items (sign rule, defective-matrix error) were answered on 2026-12-04 and the `pending:` markers are gone |
 | The exact radian trig table, and the *unexpanded* surd form the device prints | both measured 2026-12-05: `arcsin(1)` in Radian is `π/2` and `sin(π/12)` is `(√3−1)·√2/4`, where we answer `1.57079632679` and `sin(π / 12)`. So the table is not degrees-only, and the printed form is a product of surds rather than an expanded sum |
 | Our `FixN` display drops the approximate dot and prints `0` for a small value | measured 2026-12-05: the device prints `1.` at `Fix0` and `1.235E-4` at `Fix3` for `0.000123456`, where we print `1` and `0.000`. `FixN` also caps at 12 significant digits on the device, and our `Float` mode uses E-notation where the device prints decimals — `docs/spec/display.md` has the table |
 
 ## Progress log
+
+- **2026-12-06 — both plotted curves are written, and the graph pane is done.** The
+  queue's last item, closed by one capture.
+  - **The capture needed a key nobody had used**: on the software's graph page the entry
+    line **collapses** after `Enter`, and `Tab` brings it back — on `f2(x)=`. With that,
+    `graph-two.tns` has `f1(x)=x^2` and `f2(x)=sin(x)` in one save.
+  - **What a second curve adds** (measured, not extrapolated): ids `25 26 27`; its own
+    colour (`16646144` red against `65791` blue); `lbl`/`pref` `f2`/`f2(x)`; and its
+    caption's placement (`t`, `dy`, `x`, `y`, `w`, `h`) — different from `f1`'s, which is
+    why one could not stand in for the other.
+  - **`GraphPane` now holds a list**: `GraphPane::new(window, curves)`, two at most, one
+    trio per curve. The app passes `curve_input` then `second_input` — the typed text is
+    kept now, because a document stores text and not a tree, and `tab` on the graph page
+    is how `f2` is reached.
+  - **Confirmed on the device with two curves**: a page we wrote shows `f1(x)=x^2` and
+    `f2(x)=sin(x)` in the window we chose, each in its own colour, with both captions
+    (`fixtures/oracle/screens/writer-two-curves-opened.png`). The device moved on to
+    `f3(x)=`, so it read the two trios as two curve slots.
+  - **What stays copied**: the scene's other numbers, and the captions' geometry — so a
+    caption follows the measured placement rather than its curve, and clipped at the
+    pane's edge in that screenshot. A third curve would need its own colour and slot
+    sample. Both are named in `docs/spec/tns-format.md`.
+  - Tests 364 → **366**, one new device fixture. `clippy` clean on `study-calc-tns`,
+    `fmt` clean on the new code.
+
+- **2026-12-06 — the Graphs pane is written, and it opens.** The last P5-shaped job:
+  a saved page now carries the graph it was showing, not an empty pane.
+  - **Three saves measured the scene.** `graphs1.tns` (empty), `graph-curve.tns`
+    (`f1(x)=x^2`) and `graph-window.tns` (the same, panned by a drag). The pane is a
+    `TI.GeoGrapher` widget holding a serialised scene: an `axes_system` with the
+    **window** in `umin/umax/vmin/vmax`, two `axis`s that sample 1.6× as far
+    (`sm1`/`sm2` — the panned save shows the ratio exactly), a grid, twelve tick
+    labels, and a trio of objects per plotted function.
+  - **A function is three objects**, cross-referenced by id: `expression` (the text,
+    its parameter, its colour), `graph` (`par` = axes system + expression), `label`
+    (the `f1(x)=…` caption, `par` = the plot). A fresh page's ids continue from the
+    scene's last, `22 23 24`.
+  - **The scene is text, and that was the trap.** Writing it as raw UTF-8 makes the
+    software refuse the whole document — *"An error was found in the format of this
+    document"* — exactly as a UTF-8 row did. On disk `<gg:umin>` is `80 22 12 31 30`
+    (`−10`) and the tick labels are table-packed, so `graph.rs` runs every text run
+    through the token encoder and leaves the markup alone. Bisected with four probes
+    (default scene / window only / curve only / both) until the default scene opened.
+  - **What is written and what is copied, said apart.** Written: the window, the
+    1.6× sampling, the four axis-end labels' numbers and printed text, `aazm` (the
+    "Zoom Standard" flag) and the function's three objects. Copied: the scene's other
+    two hundred numbers (grid, tick metrics, camera) and its `gg:guid` — inventing
+    them would be guessing at a schema.
+  - **Confirmed on the device**: a page we wrote with `f1(x)=x^2` in a
+    `[−5, 5] × [−5, 5]` window opens showing that curve in that window, with its
+    caption, beside a Calculator pane with its row
+    (`fixtures/oracle/screens/writer-graph-pane-opened.png`). The device typeset our
+    `x^2` as `x²` and moved on to `f2(x)=`.
+  - **Not written: a second curve.** The caption position is per curve and only one is
+    measured, so `f2` is dropped on save. One capture closes it; it is the queue's item.
+  - Tests 359 → **364**, three new device fixtures. `clippy` clean on
+    `study-calc-tns`, `fmt` clean on the new code.
+
+- **2026-12-06 — the device confirmed the writer, and the page layout is measured.**
+  Three questions were outstanding; all three are answered, and the last one became a
+  feature.
+  - **Two written shapes, opened in the Student Software.** `value-rows.tns` — a surd,
+    a boolean, a typeset 2×2 matrix and an approximate float — opens and shows all four
+    (`fixtures/oracle/screens/device-value-rows.png`). `appended.tns` — the sample's 48
+    rows **read back** from the file, plus `2+2 → 4` and an error row written **without
+    `sp:full`** — opens and shows every row, the error as `"Error: Domain error"`
+    (`device-appended-rows.png`). So both shapes are accepted: the text-token encoder,
+    the read-back path, and `sp:full`'s absence as the error marker.
+  - **The page layout is the `card` element and one `<wdgt>` per pane, not the
+    `sp:auth` tree.** Measured by driving Doc → Page Layout → Select Layout through all
+    eight arrangements and saving each (`panes2.tns`, `layout3..8.tns`): `clay` names
+    the arrangement (0 one, 1 two across, 2 stacked, 3 one-above-two, 4 two-above-one,
+    5 tall left, 6 tall right, 7 2×2) and `h1 h2 w1 w2` are the cell sizes in
+    ten-thousandths of the page. Every pane is one widget: `TI.Scratchpad` (Calculator,
+    with the rows), `TI.Placeholder` (empty, three bytes), `TI.GeoGrapher` (Graphs, with
+    a whole `gg:*` object tree). `sp:auth` — the "widget tree" the earlier entries
+    called binary — is the Calculator's own format record, identical at 1, 2, 3 and 4
+    panes.
+  - **So a page is built, not copied.** `card-skeleton.bin` is gone: `page.rs` writes
+    the `prob` head, the `card` layout from a measured table, the Calculator's flags and
+    tree, its rows, and a `TI.Placeholder` per empty pane. `Page::with_panes(n, rows)`
+    takes the app's pane count, and `save_document` passes `self.page.layout()`. Our own
+    pages were opened at 1, 2, 3 and 4 panes:
+    `writer-{two,three,four}-panes-opened.png`. Our three-pane row has no device
+    counterpart, so it is written as the one-above-two-below layout — named, not hidden.
+  - **A row that will not decode is counted, not dropped silently.** `read_rows` now
+    answers with the rows *and* how many the page holds. When they differ, a save keeps
+    the file's page instead of rewriting it (which would drop the unreadable row) and
+    says so in the status strip, so neither the old row nor the new one disappears
+    without notice.
+  - Tests 355 → **359**, and nine fixture documents the software itself wrote. `clippy`
+    clean on `study-calc-tns`, `fmt` clean on the new code.
+
+- **2026-12-05 — an opened document shows its history, and the widget tree stops being
+  a blob.** Two items from the queue, one built and one re-scoped by measurement.
+  - **Reading a page's rows back.** `Page::read_rows` parses a stored page: `sp:erow`
+    runs, each payload through the text-token layer, XML entities undone. A page we
+    wrote answers the rows it was given; a page the software wrote answers its own —
+    `session1.tns` reads back as its 48 rows (`isPrime(2)` → `true`,
+    `mRow(2,[[1,2][3,4]],1)` → `[[2,4][3,4]]`, `round(−2.5,0)` → `−3.`, `8^(1/3)` →
+    `2`). So `open_document` now fills the history instead of saying it cannot.
+  - **`failed` is the device's own signal, not a guess.** Eight of the sample's 48 rows
+    have no `sp:full`, and they are exactly the eight that print `"Error: Domain
+    error"`. `EntryRow` carries that flag, `write_row` omits `sp:full` for an error row
+    (the device's shape), and a read-back recovers it — which matters, because the
+    shell typesets a value and prints a message in red.
+  - **Variables and the answer are still not restored**, deliberately: nothing in the
+    file is a live scope this app can evaluate from. Says so where it is decided.
+  - **And a row typed after an open is saved.** Showing a history that a save then
+    drops would be a trap: an opened page used to be written back only as its stored
+    bytes, so a new row vanished on save. Now the page is kept byte for byte while the
+    history still holds the rows it was opened with, and rewritten from the history the
+    moment it does not — losing the detail this model cannot reproduce is the lesser
+    loss. Both halves are tested.
+  - **The widget tree: text, and static for one pane.** `sp:auth` decodes to escaped
+    XML (`<r2dtotree …>`), so the tree is no longer undecoded. Across three device
+    saves (`session1`, and the pair `same-content-a`/`same-content-b`) only one
+    `formatEntry`'s `fst` and `cc` moved while the rows went 48 → 50 → 51, and the rows are `sp:erow`
+    **siblings** of the tree, not children. So it is a format/layout record; what is
+    missing is a sample of a 2-pane page and a Graphs page, not a decode. The queue's
+    item is rewritten to say that, and the crate still writes the measured skeleton.
+  - Tests 351 → **355**. `clippy` clean on `study-calc-tns`, `fmt` clean on the new
+    code.
+
+- **2026-12-05 — the card is text, not binary: a value payload decoded.** The queue's
+  medium item — "a row whose value is binary" — was framed wrong, and finding that out
+  is what closed it.
+  - **The five "opaque" elements carry text in a token layer.** A byte scan of `sp:entr`
+    sees `0x3C`, `0x0C` and `0x0E`, so it looks like markup, and the earlier reading
+    called the card binary on that evidence. It is the card's own compact text: two
+    4-bit shorthand tables (`" etaionsrhAlcduFmfpgybwvkxqjz,.'"` and
+    `"0123456789AN,.EFx; (){}[]^+-/*PB"`), packed two indexes per byte, plus a UTF-8
+    escape. `src/text.rs` is that layer in both directions.
+  - **Decoded, every row is the text the device printed.** `a2 8e 1a` → `true`,
+    `fa 7a 72 c4 af 3c 4a 8a 8f` → `[[2,4][3,4]]`, `80 22 12 33 2e` → `−3.`,
+    `f8 a9 a3 a3 a3 1a 4a ca 33 ae a4 ff` → `8^(((1)/(3)))`, `fa 51 c9 c2 5a 6f` →
+    `{1,9,25}`. So a surd, a boolean, a matrix and an approximate float are all text,
+    and a row can carry them: `page::write_text` escapes what XML owns and then encodes
+    the tokens, and the app's non-ASCII filter is gone.
+  - **Two older mysteries died with the same decode.** The container's `crc32` and
+    `uncompressed_size` are the *fully decoded* document's: 1174 and 12339 bytes with
+    CRCs `0x42E67477` and `0x390CE09C`, exactly the local headers' numbers — nothing is
+    left over. And the layer is not a card peculiarity: `Document.xml`'s `<swver>` is
+    `f5 d4 d0 d2 59 a2 ff`, which decodes to `5.4.0.259 `.
+  - **What the encoder does not do, named rather than hidden.** `text::encode` writes
+    literal ASCII and the UTF-8 escapes, not the device's table-packed runs, so its
+    bytes are not compared with a device-written payload; the device's decoder accepts
+    both, and the round trip is asserted through `text::decode`. The `TIXC` expander
+    still copies those five elements verbatim, because their token bytes include
+    `0x0C`/`0x0E`/`0x3C` and reading them as XML registers names the device never wrote.
+  - **Still unconfirmed on the device:** an authored row whose value is a surd or a
+    boolean has been written and decoded in tests, but not opened in the software. One
+    differential save settles it. Reading a page's rows back is now a parsing job, not a
+    decoding one, and is the small item that replaced this one.
+  - Tests 345 → **351**. `fmt` clean.
 
 - **2026-12-05 — a page we author with rows opens in the software.** The queue's last
   item, and the reverse-engineering job it was blocked on turned out to be two
@@ -742,6 +968,9 @@ Still open, in the order they will bite:
     `docs/spec/tns-format.md`.
   - Tests 340 → **345**, plus the `TIXC` round-trip test for the card. `clippy` and
     `fmt` clean.
+  - **Superseded later the same day:** the "binary" values are text (`src/text.rs`), a
+    row carries them (confirmed on the device 2026-12-06), and the page's shape is the
+    `card` element, so the skeleton is gone too. See *State of knowledge — 2026-12-06*.
 
 - **2026-12-05 — the five display divergences closed, and the oracle sheet finished.**
   The last capture session left five places where our display disagreed with the
@@ -781,6 +1010,10 @@ Still open, in the order they will bite:
   was recorded twice as "the `TIXC` name table gets out of step because a literal `<` in
   card content starts a tag". It is not. The card body is **binary**, and a text model
   of it is simply the wrong model.
+  > **Superseded 2026-12-05/06:** it is neither markup nor binary — it is text in a
+  > token layer (`src/text.rs`), and the page's shape is the `card` element rather than
+  > the tree. Read *State of knowledge — 2026-12-06* above; this entry is kept for what
+  > it measured, not for its conclusion.
   - **Three measurements, all from `session1.tns`.** A text writer escapes `<` in
     content, yet `sp:entr` holds a literal `0x3C` (`mRow` + `fa 32 ca 7a 71 c2 a8 a7 3c 4a
     …`) — so that content is not text. Scanning the bytes as text registers 19 garbage
@@ -2079,16 +2312,18 @@ Still open, in the order they will bite:
 
 ## Next actions
 
-`docs/next.md` is the working list — the ten open items with their sizes, in the order
-they are worth taking, rewritten whenever one closes. The plan itself keeps only what
-is *contentious* or *measured*, so it cannot drift out of date the way a to-do list in
-a design document always does.
+`docs/next.md` is the working list — the open items with their sizes, in the order they
+are worth taking, rewritten whenever one closes. The plan itself keeps only what is
+*contentious* or *measured*, so it cannot drift out of date the way a to-do list in a
+design document always does.
 
-What is true today: **every v1 app runs**, the app owns a document, the page splits
-into panes, `home` is the app switcher, and a document we author with rows opens in the
-real software. The remaining work is one medium reverse-engineering job (a row whose
-value is binary), one large one (the card's binary widget tree), and the leftovers the
-oracle sheet names.
+What is true today (2026-12-06): **every v1 app runs**, the app owns a document, the
+page splits into panes, `home` is the app switcher, and a document we author — rows,
+values of every kind, one to four panes — opens in the real software. Opening one shows
+the history it was saved with, and a Graphs pane is saved with its window and curve.
+The remaining work is small and named: a graph's third curve and computed caption
+placement, the oracle sheet's leftovers (the `▶` glyph, the finance block), and three
+display divergences that need a decision rather than a decode.
 
 **P4 is not next.** v1 is Calculator + Graphs; Spreadsheet and Data & Statistics are
 post-v1, and `study-calc-stats` has no crate.
